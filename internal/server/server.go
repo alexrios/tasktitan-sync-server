@@ -1,0 +1,354 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/alexrios/taskchampion-sync-server/internal/core"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
+)
+
+// Content types
+const (
+	HistorySegmentContentType = "application/vnd.taskchampion.history-segment"
+	SnapshotContentType       = "application/vnd.taskchampion.snapshot"
+)
+
+// Headers
+const (
+	ClientIDHeader         = "X-Client-Id"
+	VersionIDHeader        = "X-Version-Id"
+	ParentVersionIDHeader  = "X-Parent-Version-Id"
+	SnapshotRequestHeader  = "X-Snapshot-Request"
+)
+
+// MaxHistorySegmentSize is the maximum size for history segments (100MB)
+const MaxHistorySegmentSize = 100 * 1024 * 1024
+
+// Config holds server configuration
+type Config struct {
+	// CreateClients enables automatic client creation on first request
+	CreateClients bool
+
+	// ClientIDAllowlist restricts access to specific client UUIDs
+	// If nil, all clients are allowed
+	ClientIDAllowlist map[uuid.UUID]bool
+}
+
+// DefaultConfig returns the default server configuration
+func DefaultConfig() Config {
+	return Config{
+		CreateClients:     true,
+		ClientIDAllowlist: nil,
+	}
+}
+
+// Server is the HTTP server
+type Server struct {
+	config     Config
+	coreServer *core.Server
+	router     chi.Router
+}
+
+// New creates a new HTTP server
+func New(config Config, coreServer *core.Server) *Server {
+	s := &Server{
+		config:     config,
+		coreServer: coreServer,
+	}
+	s.router = s.setupRouter()
+	return s
+}
+
+// setupRouter configures the router with all middleware and routes
+func (s *Server) setupRouter() chi.Router {
+	r := chi.NewRouter()
+
+	// Middleware stack
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Logger)
+	r.Use(middleware.Recoverer)
+	r.Use(middleware.Timeout(60 * time.Second))
+	r.Use(s.noCacheMiddleware)
+
+	// Health check endpoint
+	r.Get("/", s.handleIndex)
+
+	// API routes (v1)
+	r.Route("/v1/client", func(r chi.Router) {
+		r.Get("/get-child-version/{parent_version_id}", s.handleGetChildVersion)
+		r.Post("/add-version/{parent_version_id}", s.handleAddVersion)
+		r.Post("/add-snapshot/{version_id}", s.handleAddSnapshot)
+		r.Get("/snapshot", s.handleGetSnapshot)
+	})
+
+	return r
+}
+
+// ServeHTTP implements http.Handler
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.router.ServeHTTP(w, r)
+}
+
+// noCacheMiddleware adds headers to prevent caching
+func (s *Server) noCacheMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// getClientID extracts and validates the client ID from headers
+func (s *Server) getClientID(r *http.Request) (core.ClientID, error) {
+	clientIDStr := r.Header.Get(ClientIDHeader)
+	if clientIDStr == "" {
+		return core.ClientID{}, fmt.Errorf("missing %s header", ClientIDHeader)
+	}
+
+	clientID, err := uuid.Parse(clientIDStr)
+	if err != nil {
+		return core.ClientID{}, fmt.Errorf("invalid %s header: %w", ClientIDHeader, err)
+	}
+
+	// Check allowlist if configured
+	if s.config.ClientIDAllowlist != nil {
+		if !s.config.ClientIDAllowlist[clientID] {
+			return core.ClientID{}, fmt.Errorf("client ID not in allowlist")
+		}
+	}
+
+	return core.ClientID(clientID), nil
+}
+
+// handleIndex returns basic server information
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, "TaskChampion Sync Server\n")
+}
+
+// handleGetChildVersion handles GET /v1/client/get-child-version/{parent_version_id}
+func (s *Server) handleGetChildVersion(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	// Extract client ID
+	clientID, err := s.getClientID(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Extract parent version ID from URL
+	parentVersionIDStr := chi.URLParam(r, "parent_version_id")
+	parentVersionID, err := uuid.Parse(parentVersionIDStr)
+	if err != nil {
+		http.Error(w, "invalid parent_version_id", http.StatusBadRequest)
+		return
+	}
+
+	// Call core server
+	result, err := s.coreServer.GetChildVersion(ctx, clientID, core.VersionID(parentVersionID))
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+
+	// Handle result
+	switch result.Status {
+	case core.GetVersionNotFound:
+		http.Error(w, "not found", http.StatusNotFound)
+	case core.GetVersionGone:
+		http.Error(w, "gone", http.StatusGone)
+	case core.GetVersionSuccess:
+		w.Header().Set("Content-Type", HistorySegmentContentType)
+		w.Header().Set(VersionIDHeader, result.VersionID.String())
+		w.Header().Set(ParentVersionIDHeader, result.ParentVersionID.String())
+		w.WriteHeader(http.StatusOK)
+		w.Write(result.HistorySegment)
+	}
+}
+
+// handleAddVersion handles POST /v1/client/add-version/{parent_version_id}
+func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	// Check content type
+	if r.Header.Get("Content-Type") != HistorySegmentContentType {
+		http.Error(w, "invalid content-type", http.StatusBadRequest)
+		return
+	}
+
+	// Extract client ID
+	clientID, err := s.getClientID(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Extract parent version ID from URL
+	parentVersionIDStr := chi.URLParam(r, "parent_version_id")
+	parentVersionID, err := uuid.Parse(parentVersionIDStr)
+	if err != nil {
+		http.Error(w, "invalid parent_version_id", http.StatusBadRequest)
+		return
+	}
+
+	// Read body (with size limit)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize))
+	if err != nil {
+		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if len(body) == 0 {
+		http.Error(w, "empty body", http.StatusBadRequest)
+		return
+	}
+
+	// Try to add version (with auto-create client if enabled)
+	for {
+		result, urgency, err := s.coreServer.AddVersion(ctx, clientID, core.VersionID(parentVersionID), body)
+
+		// Handle auto-create client
+		if err == core.ErrNoSuchClient && s.config.CreateClients {
+			// Create client and retry
+			if err := s.createClient(ctx, clientID); err != nil {
+				s.handleError(w, err)
+				return
+			}
+			continue
+		}
+
+		if err != nil {
+			s.handleError(w, err)
+			return
+		}
+
+		// Handle result
+		switch result.Status {
+		case core.AddVersionOk:
+			w.Header().Set(VersionIDHeader, result.VersionID.String())
+
+			// Add snapshot urgency header if needed
+			switch urgency {
+			case core.SnapshotLow:
+				w.Header().Set(SnapshotRequestHeader, "urgency=low")
+			case core.SnapshotHigh:
+				w.Header().Set(SnapshotRequestHeader, "urgency=high")
+			}
+
+			w.WriteHeader(http.StatusOK)
+			return
+
+		case core.AddVersionExpectedParent:
+			w.Header().Set(ParentVersionIDHeader, result.ExpectedParentID.String())
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+	}
+}
+
+// handleAddSnapshot handles POST /v1/client/add-snapshot/{version_id}
+func (s *Server) handleAddSnapshot(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	// Check content type
+	if r.Header.Get("Content-Type") != SnapshotContentType {
+		http.Error(w, "invalid content-type", http.StatusBadRequest)
+		return
+	}
+
+	// Extract client ID
+	clientID, err := s.getClientID(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Extract version ID from URL
+	versionIDStr := chi.URLParam(r, "version_id")
+	versionID, err := uuid.Parse(versionIDStr)
+	if err != nil {
+		http.Error(w, "invalid version_id", http.StatusBadRequest)
+		return
+	}
+
+	// Read body (with size limit)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize))
+	if err != nil {
+		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if len(body) == 0 {
+		http.Error(w, "empty body", http.StatusBadRequest)
+		return
+	}
+
+	// Add snapshot
+	err = s.coreServer.AddSnapshot(ctx, clientID, core.VersionID(versionID), body)
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
+
+// handleGetSnapshot handles GET /v1/client/snapshot
+func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	// Extract client ID
+	clientID, err := s.getClientID(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Get snapshot
+	versionID, data, err := s.coreServer.GetSnapshot(ctx, clientID)
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+
+	if versionID == nil || data == nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	// Return snapshot
+	w.Header().Set("Content-Type", SnapshotContentType)
+	w.Header().Set(VersionIDHeader, versionID.String())
+	w.WriteHeader(http.StatusOK)
+	w.Write(data)
+}
+
+// createClient creates a new client with NIL version
+func (s *Server) createClient(ctx context.Context, clientID core.ClientID) error {
+	return s.coreServer.CreateClient(ctx, clientID)
+}
+
+// handleError converts core errors to appropriate HTTP responses
+func (s *Server) handleError(w http.ResponseWriter, err error) {
+	slog.Error("handler error", "error", err)
+
+	switch err {
+	case core.ErrNoSuchClient:
+		http.Error(w, "client not found", http.StatusNotFound)
+	case core.ErrVersionMismatch:
+		http.Error(w, "version conflict", http.StatusConflict)
+	default:
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+	}
+}

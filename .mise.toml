@@ -1,0 +1,33 @@
+[tools]
+go = "1.25.2"
+
+[tasks.build]
+description = "Build binaries"
+run = """
+mkdir -p bin
+go build -o bin/server ./cmd/server
+go build -o bin/server-postgres ./cmd/server-postgres
+"""
+
+[tasks.test]
+description = "Run tests"
+run = "go test -v ./..."
+
+[tasks.test-race]
+description = "Run tests with race detector"
+run = "go test -v -race ./..."
+
+[tasks.bench]
+description = "Run benchmarks"
+run = "go test -bench=. -benchmem ./..."
+
+[tasks.fmt]
+description = "Format code"
+run = "gofmt -w ."
+
+[tasks.all]
+description = "Format, lint, test, and build"
+depends = ["fmt", "test", "build"]
+
+[settings]
+experimental = true
