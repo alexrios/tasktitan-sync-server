@@ -1,10 +1,14 @@
 # Binaries
 /bin/
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+
+# AI stuff
+.claude
+CLAUDE.md
+AGENTS.md
+TESTS.md
+SYNC_PROTOCOL_COMPLIANCE.md
+docs/
+
 
 # Test binary, built with `go test -c`
 *.test
@@ -22,16 +26,3 @@ go.work
 # IDE
 .idea/
 .vscode/
-*.swp
-*.swo
-*~
-
-# Data directories
-/data/
-*.db
-*.db-shm
-*.db-wal
-
-# OS
-.DS_Store
-Thumbs.db

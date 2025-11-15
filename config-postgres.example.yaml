@@ -1,0 +1,47 @@
+# TaskTitan Sync Server Configuration Example (PostgreSQL)
+# Copy this file to config.yaml and adjust as needed
+
+# Server configuration
+server:
+  # Listen addresses (can specify multiple)
+  listen_addrs:
+    - "127.0.0.1:8080"
+    # - "0.0.0.0:8080"  # Listen on all interfaces
+
+  # Enable automatic client creation
+  # Set to false to require pre-registered client UUIDs
+  create_clients: true
+
+  # Client UUID allowlist (optional)
+  # Only these client UUIDs will be allowed to connect
+  # Leave empty to allow all clients (when create_clients is true)
+  allow_client_ids: []
+    # - "550e8400-e29b-41d4-a716-446655440000"
+    # - "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+
+  # HTTP server timeouts (in seconds)
+  read_timeout: 10
+  write_timeout: 10
+  idle_timeout: 120
+
+  # Maximum HTTP header size (in bytes)
+  max_header_bytes: 1048576  # 1MB
+
+# Storage configuration
+storage:
+  # Storage type: "postgres"
+  type: postgres
+
+  # PostgreSQL connection string
+  # Format: postgres://username:password@hostname:port/database?options
+  database_url: "postgres://tasktitan:password@localhost:5432/tasktitan?sslmode=disable"
+
+  # Alternative environment variable: TASKTITAN_STORAGE_DATABASE_URL
+
+# Snapshot configuration
+snapshot:
+  # Number of days between snapshot requests
+  days: 14
+
+  # Number of versions between snapshot requests
+  versions: 100

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/alexrios/taskchampion-sync-server/internal/core"
+	"github.com/alexrios/tasktitan-sync-server/internal/core"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
@@ -56,10 +56,8 @@ func New(directory string) (*Storage, error) {
 		`CREATE TABLE IF NOT EXISTS versions (
 			version_id TEXT PRIMARY KEY,
 			client_id TEXT,
-			parent_version_id TEXT,
 			history_segment BLOB
 		)`,
-		`CREATE INDEX IF NOT EXISTS versions_by_parent ON versions (parent_version_id)`,
 		`CREATE INDEX IF NOT EXISTS versions_client_version ON versions (client_id, version_id)`,
 	}
 
@@ -72,8 +70,14 @@ func New(directory string) (*Storage, error) {
 	return &Storage{dbPath: dbPath}, nil
 }
 
-// Txn creates a new transaction for the given client
+// Txn creates a new transaction for the given client with default isolation
 func (s *Storage) Txn(ctx context.Context, clientID core.ClientID) (core.StorageTxn, error) {
+	return s.TxnWithIsolation(ctx, clientID, core.Serializable)
+}
+
+// TxnWithIsolation creates a new transaction with specified isolation level
+// Note: SQLite has limited isolation level support, so we use IMMEDIATE mode for writes
+func (s *Storage) TxnWithIsolation(ctx context.Context, clientID core.ClientID, level core.IsolationLevel) (core.StorageTxn, error) {
 	// Lock to ensure only one transaction at a time (SQLite IMMEDIATE requirement)
 	s.mu.Lock()
 
@@ -204,29 +208,15 @@ func (t *Txn) NewClient(ctx context.Context, latestVersionID core.VersionID) err
 
 // GetVersion retrieves a version by its ID
 func (t *Txn) GetVersion(ctx context.Context, versionID core.VersionID) (*core.Version, error) {
-	return t.getVersionImpl(ctx,
-		"SELECT version_id, parent_version_id, history_segment FROM versions WHERE version_id = ? AND client_id = ?",
-		versionID,
-	)
-}
-
-// GetVersionByParent retrieves the child version of the given parent
-func (t *Txn) GetVersionByParent(ctx context.Context, parentVersionID core.VersionID) (*core.Version, error) {
-	return t.getVersionImpl(ctx,
-		"SELECT version_id, parent_version_id, history_segment FROM versions WHERE parent_version_id = ? AND client_id = ?",
-		parentVersionID,
-	)
-}
-
-// getVersionImpl is a helper for version queries
-func (t *Txn) getVersionImpl(ctx context.Context, query string, versionIDArg core.VersionID) (*core.Version, error) {
-	var versionIDStr, parentVersionIDStr string
+	var versionIDStr string
 	var historySegment []byte
 
+	query := `SELECT version_id, history_segment FROM versions WHERE version_id = ? AND client_id = ?`
+
 	err := t.conn.QueryRowContext(ctx, query,
-		uuidToString(uuid.UUID(versionIDArg)),
+		uuidToString(uuid.UUID(versionID)),
 		uuidToString(uuid.UUID(t.clientID)),
-	).Scan(&versionIDStr, &parentVersionIDStr, &historySegment)
+	).Scan(&versionIDStr, &historySegment)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -235,27 +225,21 @@ func (t *Txn) getVersionImpl(ctx context.Context, query string, versionIDArg cor
 		return nil, fmt.Errorf("error getting version: %w", err)
 	}
 
-	versionID, err := stringToUUID(versionIDStr)
+	vid, err := stringToUUID(versionIDStr)
 	if err != nil {
 		return nil, fmt.Errorf("invalid version_id: %w", err)
 	}
 
-	parentVersionID, err := stringToUUID(parentVersionIDStr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid parent_version_id: %w", err)
-	}
-
 	return &core.Version{
-		VersionID:       core.VersionID(versionID),
-		ParentVersionID: core.VersionID(parentVersionID),
-		HistorySegment:  historySegment,
+		VersionID:      core.VersionID(vid),
+		HistorySegment: historySegment,
 	}, nil
 }
 
 // GetVersionsAfter retrieves versions after a given version ID, in chronological order
 func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionID, limit int) ([]*core.Version, error) {
 	query := `
-		SELECT version_id, parent_version_id, history_segment
+		SELECT version_id, history_segment
 		FROM versions
 		WHERE client_id = ? AND version_id > ?
 		ORDER BY version_id ASC`
@@ -282,10 +266,10 @@ func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionI
 
 	var versions []*core.Version
 	for rows.Next() {
-		var versionIDStr, parentVersionIDStr string
+		var versionIDStr string
 		var historySegment []byte
 
-		if err := rows.Scan(&versionIDStr, &parentVersionIDStr, &historySegment); err != nil {
+		if err := rows.Scan(&versionIDStr, &historySegment); err != nil {
 			return nil, fmt.Errorf("error scanning version: %w", err)
 		}
 
@@ -294,15 +278,9 @@ func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionI
 			return nil, fmt.Errorf("invalid version_id: %w", err)
 		}
 
-		parentVersionID, err := stringToUUID(parentVersionIDStr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid parent_version_id: %w", err)
-		}
-
 		versions = append(versions, &core.Version{
-			VersionID:       core.VersionID(versionID),
-			ParentVersionID: core.VersionID(parentVersionID),
-			HistorySegment:  historySegment,
+			VersionID:      core.VersionID(versionID),
+			HistorySegment: historySegment,
 		})
 	}
 
@@ -345,32 +323,29 @@ func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]
 }
 
 // AddVersion adds a new version to the chain
-func (t *Txn) AddVersion(ctx context.Context, versionID, parentVersionID core.VersionID, historySegment core.HistorySegment) error {
+func (t *Txn) AddVersion(ctx context.Context, versionID core.VersionID, historySegment core.HistorySegment) error {
 	// Insert the version
-	insertQuery := `INSERT INTO versions (version_id, client_id, parent_version_id, history_segment) VALUES (?, ?, ?, ?)`
+	insertQuery := `INSERT INTO versions (version_id, client_id, history_segment) VALUES (?, ?, ?)`
 
 	_, err := t.conn.ExecContext(ctx, insertQuery,
 		uuidToString(uuid.UUID(versionID)),
 		uuidToString(uuid.UUID(t.clientID)),
-		uuidToString(uuid.UUID(parentVersionID)),
 		historySegment,
 	)
 	if err != nil {
 		return fmt.Errorf("error inserting version: %w", err)
 	}
 
-	// Update the client - CRITICAL: check that latest_version_id matches parent or is nil
+	// Update the client - increment versions_since_snapshot
 	updateQuery := `UPDATE clients
 		SET
 			latest_version_id = ?,
 			versions_since_snapshot = versions_since_snapshot + 1
-		WHERE client_id = ? AND (latest_version_id = ? OR latest_version_id = ?)`
+		WHERE client_id = ?`
 
 	result, err := t.conn.ExecContext(ctx, updateQuery,
 		uuidToString(uuid.UUID(versionID)),
 		uuidToString(uuid.UUID(t.clientID)),
-		uuidToString(uuid.UUID(parentVersionID)),
-		uuidToString(uuid.Nil),
 	)
 	if err != nil {
 		return fmt.Errorf("error updating client: %w", err)

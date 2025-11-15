@@ -13,17 +13,11 @@ type clientVersionKey struct {
 	VersionID uuid.UUID
 }
 
-type clientParentKey struct {
-	ClientID      uuid.UUID
-	ParentVersion uuid.UUID
-}
-
 // InMemoryStorage is an in-memory implementation of Storage for testing
 type InMemoryStorage struct {
 	mu        sync.Mutex
 	clients   map[uuid.UUID]*Client
 	versions  map[clientVersionKey]*Version
-	children  map[clientParentKey]uuid.UUID
 	snapshots map[uuid.UUID][]byte
 }
 
@@ -32,13 +26,18 @@ func NewInMemoryStorage() *InMemoryStorage {
 	return &InMemoryStorage{
 		clients:   make(map[uuid.UUID]*Client),
 		versions:  make(map[clientVersionKey]*Version),
-		children:  make(map[clientParentKey]uuid.UUID),
 		snapshots: make(map[uuid.UUID][]byte),
 	}
 }
 
-// Txn creates a new transaction for the given client
+// Txn creates a new transaction for the given client with default isolation
 func (s *InMemoryStorage) Txn(ctx context.Context, clientID ClientID) (StorageTxn, error) {
+	return s.TxnWithIsolation(ctx, clientID, Serializable)
+}
+
+// TxnWithIsolation creates a new transaction with specified isolation level
+// Note: In-memory storage doesn't actually use isolation levels, but implements the interface
+func (s *InMemoryStorage) TxnWithIsolation(ctx context.Context, clientID ClientID, level IsolationLevel) (StorageTxn, error) {
 	s.mu.Lock()
 	return &inMemoryTxn{
 		storage:   s,
@@ -101,27 +100,11 @@ func (t *inMemoryTxn) GetVersion(ctx context.Context, versionID VersionID) (*Ver
 
 	// Return a copy
 	result := &Version{
-		VersionID:       version.VersionID,
-		ParentVersionID: version.ParentVersionID,
-		HistorySegment:  make(HistorySegment, len(version.HistorySegment)),
+		VersionID:      version.VersionID,
+		HistorySegment: make(HistorySegment, len(version.HistorySegment)),
 	}
 	copy(result.HistorySegment, version.HistorySegment)
 	return result, nil
-}
-
-// GetVersionByParent retrieves a version by parent ID
-func (t *inMemoryTxn) GetVersionByParent(ctx context.Context, parentVersionID VersionID) (*Version, error) {
-	key := clientParentKey{
-		ClientID:      uuid.UUID(t.clientID),
-		ParentVersion: uuid.UUID(parentVersionID),
-	}
-
-	versionID, ok := t.storage.children[key]
-	if !ok {
-		return nil, nil
-	}
-
-	return t.GetVersion(ctx, VersionID(versionID))
 }
 
 // GetVersionsAfter retrieves versions after a given version ID, in chronological order
@@ -139,9 +122,8 @@ func (t *inMemoryTxn) GetVersionsAfter(ctx context.Context, afterVersionID Versi
 		if key.VersionID.String() > uuid.UUID(afterVersionID).String() {
 			// Create a copy of the version
 			v := &Version{
-				VersionID:       version.VersionID,
-				ParentVersionID: version.ParentVersionID,
-				HistorySegment:  make(HistorySegment, len(version.HistorySegment)),
+				VersionID:      version.VersionID,
+				HistorySegment: make(HistorySegment, len(version.HistorySegment)),
 			}
 			copy(v.HistorySegment, version.HistorySegment)
 			versions = append(versions, v)
@@ -180,15 +162,10 @@ func (t *inMemoryTxn) GetSnapshotData(ctx context.Context, versionID VersionID) 
 }
 
 // AddVersion adds a new version
-func (t *inMemoryTxn) AddVersion(ctx context.Context, versionID, parentVersionID VersionID, historySegment HistorySegment) error {
+func (t *inMemoryTxn) AddVersion(ctx context.Context, versionID VersionID, historySegment HistorySegment) error {
 	client, ok := t.storage.clients[uuid.UUID(t.clientID)]
 	if !ok {
 		return ErrNoSuchClient
-	}
-
-	// Check parent version matches latest
-	if client.LatestVersionID != parentVersionID && parentVersionID != VersionID(NilVersionID) {
-		return ErrVersionMismatch
 	}
 
 	// Store version
@@ -201,17 +178,9 @@ func (t *inMemoryTxn) AddVersion(ctx context.Context, versionID, parentVersionID
 	copy(segment, historySegment)
 
 	t.storage.versions[key] = &Version{
-		VersionID:       versionID,
-		ParentVersionID: parentVersionID,
-		HistorySegment:  segment,
+		VersionID:      versionID,
+		HistorySegment: segment,
 	}
-
-	// Store parent->child mapping
-	parentKey := clientParentKey{
-		ClientID:      uuid.UUID(t.clientID),
-		ParentVersion: uuid.UUID(parentVersionID),
-	}
-	t.storage.children[parentKey] = uuid.UUID(versionID)
 
 	// Update client latest version
 	client.LatestVersionID = versionID

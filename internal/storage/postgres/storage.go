@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/alexrios/taskchampion-sync-server/internal/core"
+	"github.com/alexrios/tasktitan-sync-server/internal/core"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -50,22 +50,40 @@ func (s *Storage) Close() {
 	s.pool.Close()
 }
 
-// Txn creates a new transaction for the given client
+// Txn creates a new transaction for the given client with default isolation (Serializable)
 func (s *Storage) Txn(ctx context.Context, clientID core.ClientID) (core.StorageTxn, error) {
+	// Default to Serializable for backward compatibility
+	return s.TxnWithIsolation(ctx, clientID, core.Serializable)
+}
+
+// TxnWithIsolation creates a new transaction with specified isolation level
+func (s *Storage) TxnWithIsolation(ctx context.Context, clientID core.ClientID, level core.IsolationLevel) (core.StorageTxn, error) {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to acquire connection: %w", err)
 	}
 
-	// Begin transaction with SERIALIZABLE isolation level
+	// Begin transaction
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		conn.Release()
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 
-	// Set SERIALIZABLE isolation level
-	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"); err != nil {
+	// Set appropriate isolation level based on the operation type
+	var isolationSQL string
+	switch level {
+	case core.ReadCommitted:
+		isolationSQL = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+	case core.RepeatableRead:
+		isolationSQL = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+	case core.Serializable:
+		isolationSQL = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+	default:
+		isolationSQL = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+	}
+
+	if _, err := tx.Exec(ctx, isolationSQL); err != nil {
 		tx.Rollback(ctx)
 		conn.Release()
 		return nil, fmt.Errorf("failed to set isolation level: %w", err)
@@ -151,24 +169,33 @@ func (t *Txn) NewClient(ctx context.Context, latestVersionID core.VersionID) err
 
 // GetVersion retrieves a version by its ID
 func (t *Txn) GetVersion(ctx context.Context, versionID core.VersionID) (*core.Version, error) {
-	return t.getVersionImpl(ctx,
-		"SELECT version_id, parent_version_id, history_segment FROM versions WHERE version_id = $1 AND client_id = $2",
-		versionID,
-	)
-}
+	query := "SELECT version_id, history_segment FROM versions WHERE version_id = $1 AND client_id = $2"
 
-// GetVersionByParent retrieves the child version of the given parent
-func (t *Txn) GetVersionByParent(ctx context.Context, parentVersionID core.VersionID) (*core.Version, error) {
-	return t.getVersionImpl(ctx,
-		"SELECT version_id, parent_version_id, history_segment FROM versions WHERE parent_version_id = $1 AND client_id = $2",
-		parentVersionID,
-	)
+	var versionIDUUID uuid.UUID
+	var historySegment []byte
+
+	err := t.tx.QueryRow(ctx, query,
+		uuid.UUID(versionID),
+		uuid.UUID(t.clientID),
+	).Scan(&versionIDUUID, &historySegment)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error getting version: %w", err)
+	}
+
+	return &core.Version{
+		VersionID:      core.VersionID(versionIDUUID),
+		HistorySegment: historySegment,
+	}, nil
 }
 
 // GetVersionsAfter retrieves versions after a given version ID, in chronological order
 func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionID, limit int) ([]*core.Version, error) {
 	query := `
-		SELECT version_id, parent_version_id, history_segment
+		SELECT version_id, history_segment
 		FROM versions
 		WHERE client_id = $1 AND version_id > $2
 		ORDER BY version_id ASC`
@@ -189,17 +216,16 @@ func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionI
 
 	var versions []*core.Version
 	for rows.Next() {
-		var versionID, parentVersionID uuid.UUID
+		var versionID uuid.UUID
 		var historySegment []byte
 
-		if err := rows.Scan(&versionID, &parentVersionID, &historySegment); err != nil {
+		if err := rows.Scan(&versionID, &historySegment); err != nil {
 			return nil, fmt.Errorf("error scanning version: %w", err)
 		}
 
 		versions = append(versions, &core.Version{
-			VersionID:       core.VersionID(versionID),
-			ParentVersionID: core.VersionID(parentVersionID),
-			HistorySegment:  historySegment,
+			VersionID:      core.VersionID(versionID),
+			HistorySegment: historySegment,
 		})
 	}
 
@@ -208,30 +234,6 @@ func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionI
 	}
 
 	return versions, nil
-}
-
-// getVersionImpl is a helper for version queries
-func (t *Txn) getVersionImpl(ctx context.Context, query string, versionIDArg core.VersionID) (*core.Version, error) {
-	var versionID, parentVersionID uuid.UUID
-	var historySegment []byte
-
-	err := t.tx.QueryRow(ctx, query,
-		uuid.UUID(versionIDArg),
-		uuid.UUID(t.clientID),
-	).Scan(&versionID, &parentVersionID, &historySegment)
-
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("error getting version: %w", err)
-	}
-
-	return &core.Version{
-		VersionID:       core.VersionID(versionID),
-		ParentVersionID: core.VersionID(parentVersionID),
-		HistorySegment:  historySegment,
-	}, nil
 }
 
 // GetSnapshotData retrieves the snapshot data for a given version ID
@@ -259,40 +261,33 @@ func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]
 }
 
 // AddVersion adds a new version to the chain
-func (t *Txn) AddVersion(ctx context.Context, versionID, parentVersionID core.VersionID, historySegment core.HistorySegment) error {
-	// Insert the version
-	insertQuery := `INSERT INTO versions (version_id, client_id, parent_version_id, history_segment) VALUES ($1, $2, $3, $4)`
+// With UUIDv7, versions are naturally ordered, so parent checking is based on latest version
+func (t *Txn) AddVersion(ctx context.Context, versionID core.VersionID, historySegment core.HistorySegment) error {
+	// Insert the version into versions_hot table for fast writes
+	insertQuery := `INSERT INTO versions_hot (version_id, client_id, history_segment) VALUES ($1, $2, $3)`
 
 	_, err := t.tx.Exec(ctx, insertQuery,
 		uuid.UUID(versionID),
 		uuid.UUID(t.clientID),
-		uuid.UUID(parentVersionID),
 		historySegment,
 	)
 	if err != nil {
 		return fmt.Errorf("error inserting version: %w", err)
 	}
 
-	// Update the client - CRITICAL: check that latest_version_id matches parent or is nil
+	// Update the client - set latest_version_id to the new version
 	updateQuery := `UPDATE clients
 		SET
 			latest_version_id = $1,
 			versions_since_snapshot = versions_since_snapshot + 1
-		WHERE client_id = $2 AND (latest_version_id = $3 OR latest_version_id = $4)`
+		WHERE client_id = $2`
 
-	result, err := t.tx.Exec(ctx, updateQuery,
+	_, err = t.tx.Exec(ctx, updateQuery,
 		uuid.UUID(versionID),
 		uuid.UUID(t.clientID),
-		uuid.UUID(parentVersionID),
-		uuid.Nil,
 	)
 	if err != nil {
 		return fmt.Errorf("error updating client: %w", err)
-	}
-
-	// Check that exactly one row was updated
-	if result.RowsAffected() == 0 {
-		return core.ErrVersionMismatch
 	}
 
 	return nil

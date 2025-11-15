@@ -1,11 +1,23 @@
 [tools]
-go = "1.25.2"
+go = "1.25.4"
+"go:oss.terrastruct.com/d2" = "0.7.1"
 
-[tasks.build]
+[tasks."build:all"]
 description = "Build binaries"
 run = """
 mkdir -p bin
 go build -o bin/server ./cmd/server
+go build -o bin/server-postgres ./cmd/server-postgres
+"""
+
+[tasks."build"]
+run = """
+mkdir -p bin
+go build -o bin/server ./cmd/server
+"""
+
+[tasks."build:pg"]
+run = """
 go build -o bin/server-postgres ./cmd/server-postgres
 """
 
@@ -16,6 +28,48 @@ run = "go test -v ./..."
 [tasks.test-race]
 description = "Run tests with race detector"
 run = "go test -v -race ./..."
+
+[tasks."test:integration"]
+description = "Run PostgreSQL integration tests with Docker"
+run = """
+#!/usr/bin/env bash
+set -e
+
+echo "Starting PostgreSQL test container..."
+docker compose -f docker-compose.test.yml up -d
+
+echo "Waiting for PostgreSQL container to start..."
+sleep 2
+
+echo "Checking container status..."
+docker compose -f docker-compose.test.yml ps
+
+echo "Waiting for PostgreSQL to be ready..."
+timeout=60
+elapsed=0
+while ! docker compose -f docker-compose.test.yml exec -T postgres-test pg_isready -U postgres > /dev/null 2>&1; do
+  if [ $elapsed -ge $timeout ]; then
+    echo "ERROR: Timeout waiting for PostgreSQL after ${timeout}s"
+    echo "Container logs:"
+    docker compose -f docker-compose.test.yml logs postgres-test
+    docker compose -f docker-compose.test.yml down
+    exit 1
+  fi
+  if [ $((elapsed % 5)) -eq 0 ]; then
+    echo "Still waiting for PostgreSQL... ($elapsed/$timeout seconds)"
+  fi
+  sleep 1
+  elapsed=$((elapsed + 1))
+done
+
+echo "PostgreSQL is ready!"
+echo "Running integration tests..."
+
+# Run tests with cleanup on exit
+trap 'echo "Cleaning up..."; docker compose -f docker-compose.test.yml down' EXIT
+
+go test -v -parallel 10 ./internal/storage/postgres/...
+"""
 
 [tasks.bench]
 description = "Run benchmarks"

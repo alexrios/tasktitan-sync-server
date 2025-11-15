@@ -2,10 +2,26 @@ package core
 
 import "context"
 
+// IsolationLevel defines the transaction isolation level
+type IsolationLevel int
+
+const (
+	// ReadCommitted allows dirty reads between transactions
+	ReadCommitted IsolationLevel = iota
+	// RepeatableRead ensures consistent reads within a transaction
+	RepeatableRead
+	// Serializable provides the strongest isolation guarantees
+	Serializable
+)
+
 // Storage defines the interface for persistent storage backends
 type Storage interface {
 	// Txn creates a new transaction for the given client
 	Txn(ctx context.Context, clientID ClientID) (StorageTxn, error)
+
+	// TxnWithIsolation creates a new transaction with specified isolation level
+	// This allows optimizing read-heavy operations with lower isolation levels
+	TxnWithIsolation(ctx context.Context, clientID ClientID, level IsolationLevel) (StorageTxn, error)
 }
 
 // StorageTxn defines the interface for a storage transaction
@@ -22,10 +38,6 @@ type StorageTxn interface {
 	// Returns nil if the version doesn't exist
 	GetVersion(ctx context.Context, versionID VersionID) (*Version, error)
 
-	// GetVersionByParent retrieves the child version of the given parent
-	// Returns nil if no child exists
-	GetVersionByParent(ctx context.Context, parentVersionID VersionID) (*Version, error)
-
 	// GetVersionsAfter retrieves versions after a given version ID, in chronological order
 	// This leverages UUIDv7's natural ordering for efficient range queries
 	// Returns up to 'limit' versions. Use limit=0 for no limit.
@@ -37,8 +49,8 @@ type StorageTxn interface {
 	GetSnapshotData(ctx context.Context, versionID VersionID) ([]byte, error)
 
 	// AddVersion adds a new version to the chain
-	// Returns ErrVersionMismatch if the parent doesn't match the client's latest version
-	AddVersion(ctx context.Context, versionID, parentVersionID VersionID, historySegment HistorySegment) error
+	// With UUIDv7, versions are naturally ordered, so parent checking is based on latest version
+	AddVersion(ctx context.Context, versionID VersionID, historySegment HistorySegment) error
 
 	// SetSnapshot stores a snapshot
 	SetSnapshot(ctx context.Context, snapshot Snapshot, data []byte) error

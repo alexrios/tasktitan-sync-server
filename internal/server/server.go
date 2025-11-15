@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/alexrios/taskchampion-sync-server/internal/core"
+	"github.com/alexrios/tasktitan-sync-server/internal/core"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -175,7 +175,6 @@ func (s *Server) handleGetChildVersion(w http.ResponseWriter, r *http.Request) {
 	case core.GetVersionSuccess:
 		w.Header().Set("Content-Type", HistorySegmentContentType)
 		w.Header().Set(VersionIDHeader, result.VersionID.String())
-		w.Header().Set(ParentVersionIDHeader, result.ParentVersionID.String())
 		w.WriteHeader(http.StatusOK)
 		w.Write(result.HistorySegment)
 	}
@@ -223,17 +222,15 @@ func (s *Server) handleGetVersionsBatch(w http.ResponseWriter, r *http.Request) 
 
 	// Convert to JSON response format
 	type versionResponse struct {
-		VersionID       string `json:"version_id"`
-		ParentVersionID string `json:"parent_version_id"`
-		HistorySegment  []byte `json:"history_segment"`
+		VersionID      string `json:"version_id"`
+		HistorySegment []byte `json:"history_segment"`
 	}
 
 	var response []versionResponse
 	for _, v := range versions {
 		response = append(response, versionResponse{
-			VersionID:       v.VersionID.String(),
-			ParentVersionID: v.ParentVersionID.String(),
-			HistorySegment:  v.HistorySegment,
+			VersionID:      v.VersionID.String(),
+			HistorySegment: v.HistorySegment,
 		})
 	}
 
@@ -270,13 +267,20 @@ func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Read body (with size limit)
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize))
+	// Read body using buffer pool (with size limit)
+	pool := GetBufferForSize(int(r.ContentLength))
+	buf := pool.Get()
+	defer pool.Put(buf)
+
+	// Use the pooled buffer to read the request body
+	limitedReader := http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize)
+	*buf, err = io.ReadAll(limitedReader)
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
+	body := *buf
 	if len(body) == 0 {
 		http.Error(w, "empty body", http.StatusBadRequest)
 		return
@@ -351,13 +355,20 @@ func (s *Server) handleAddSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Read body (with size limit)
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize))
+	// Read body using buffer pool (with size limit)
+	pool := GetBufferForSize(int(r.ContentLength))
+	buf := pool.Get()
+	defer pool.Put(buf)
+
+	// Use the pooled buffer to read the request body
+	limitedReader := http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize)
+	*buf, err = io.ReadAll(limitedReader)
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
+	body := *buf
 	if len(body) == 0 {
 		http.Error(w, "empty body", http.StatusBadRequest)
 		return

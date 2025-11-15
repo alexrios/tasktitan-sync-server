@@ -34,9 +34,10 @@ func NewServer(config ServerConfig, storage Storage) *Server {
 }
 
 // GetChildVersion implements the GetChildVersion protocol transaction
-// It retrieves the child version of the given parent version
+// It retrieves the child version of the given parent version (next version after parentVersionID)
 func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentVersionID VersionID) (*GetVersionResult, error) {
-	txn, err := s.storage.Txn(ctx, clientID)
+	// Use ReadCommitted for read-only operations to improve concurrency
+	txn, err := s.storage.TxnWithIsolation(ctx, clientID, ReadCommitted)
 	if err != nil {
 		return nil, err
 	}
@@ -55,15 +56,19 @@ func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentV
 		return nil, ErrNoSuchClient
 	}
 
-	// If a version with parentVersionId equal to the requested parentVersionId exists, return it
-	if version, err := txn.GetVersionByParent(ctx, parentVersionID); err != nil {
+	// Use GetVersionsAfter to find the next version after parentVersionID
+	// This leverages UUIDv7's natural chronological ordering
+	versions, err := txn.GetVersionsAfter(ctx, parentVersionID, 1)
+	if err != nil {
 		return nil, err
-	} else if version != nil {
+	}
+
+	if len(versions) > 0 {
+		version := versions[0]
 		return &GetVersionResult{
-			Status:          GetVersionSuccess,
-			VersionID:       version.VersionID,
-			ParentVersionID: version.ParentVersionID,
-			HistorySegment:  version.HistorySegment,
+			Status:         GetVersionSuccess,
+			VersionID:      version.VersionID,
+			HistorySegment: version.HistorySegment,
 		}, nil
 	}
 
@@ -83,7 +88,8 @@ func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentV
 // This method leverages UUIDv7's natural ordering for efficient batch retrieval
 // Returns versions in chronological order (oldest to newest)
 func (s *Server) GetVersionsBatch(ctx context.Context, clientID ClientID, afterVersionID VersionID, limit int) ([]*Version, error) {
-	txn, err := s.storage.Txn(ctx, clientID)
+	// Use ReadCommitted for read-only batch operations
+	txn, err := s.storage.TxnWithIsolation(ctx, clientID, ReadCommitted)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +116,8 @@ func (s *Server) GetVersionsBatch(ctx context.Context, clientID ClientID, afterV
 func (s *Server) AddVersion(ctx context.Context, clientID ClientID, parentVersionID VersionID, historySegment HistorySegment) (*AddVersionResult, SnapshotUrgency, error) {
 	slog.Debug("add_version", "client_id", clientID.String(), "parent_version_id", parentVersionID.String())
 
-	txn, err := s.storage.Txn(ctx, clientID)
+	// Use RepeatableRead for write operations (sufficient for version chain consistency)
+	txn, err := s.storage.TxnWithIsolation(ctx, clientID, RepeatableRead)
 	if err != nil {
 		return nil, SnapshotNone, err
 	}
@@ -125,6 +132,7 @@ func (s *Server) AddVersion(ctx context.Context, clientID ClientID, parentVersio
 	}
 
 	// Check if this version is acceptable
+	// Verify that the new version would come after the latest version (using UUIDv7 ordering)
 	if !client.LatestVersionID.IsNil() && parentVersionID != client.LatestVersionID {
 		slog.Debug("add_version request rejected: mismatched latest_version_id")
 		return &AddVersionResult{
@@ -142,7 +150,7 @@ func (s *Server) AddVersion(ctx context.Context, clientID ClientID, parentVersio
 	slog.Debug("add_version request accepted", "new_version_id", versionID.String())
 
 	// Update the database
-	if err := txn.AddVersion(ctx, versionID, parentVersionID, historySegment); err != nil {
+	if err := txn.AddVersion(ctx, versionID, historySegment); err != nil {
 		return nil, SnapshotNone, err
 	}
 
@@ -218,45 +226,44 @@ func (s *Server) AddSnapshot(ctx context.Context, clientID ClientID, versionID V
 		}
 	}
 
-	// Look for this version in the history, starting at the latest version
-	// Only search for SnapshotSearchLen versions
-	searchLen := SnapshotSearchLen
-	vid := client.LatestVersionID
-
-	var lastSnapshot *VersionID
-	if client.Snapshot != nil {
-		lastSnapshot = &client.Snapshot.VersionID
+	// With UUIDv7, versions are naturally ordered by timestamp (higher UUID = newer)
+	// Check that snapshot version is not newer than latest version
+	if versionID.String() > client.LatestVersionID.String() {
+		slog.Debug("rejecting snapshot: version is newer than latest version",
+			"version_id", versionID.String(),
+			"latest_version_id", client.LatestVersionID.String())
+		return nil
 	}
 
-	for {
-		// Found the version
-		if vid == versionID && !versionID.IsNil() {
-			break
-		}
+	// Check if the version exists
+	version, err := txn.GetVersion(ctx, versionID)
+	if err != nil {
+		return err
+	}
+	if version == nil {
+		slog.Debug("rejecting snapshot: version not found", "version_id", versionID.String())
+		return nil
+	}
 
-		// New snapshot is older than existing snapshot
-		if lastSnapshot != nil && vid == *lastSnapshot {
-			slog.Debug("rejecting snapshot: newer snapshot already exists", "version_id", versionID.String())
-			return nil
-		}
+	// Check that snapshot is not older than existing snapshot
+	if client.Snapshot != nil && versionID.String() < client.Snapshot.VersionID.String() {
+		slog.Debug("rejecting snapshot: newer snapshot already exists",
+			"version_id", versionID.String(),
+			"snapshot_version_id", client.Snapshot.VersionID.String())
+		return nil
+	}
 
-		searchLen--
-		if searchLen <= 0 || vid.IsNil() {
-			slog.Warn("rejecting snapshot: version too old or not found", "version_id", versionID.String())
-			return nil
-		}
+	// Check if the version is too old (not within recent snapshots)
+	// Get recent versions to validate the snapshot is not too old
+	recentVersions, err := txn.GetVersionsAfter(ctx, versionID, SnapshotSearchLen)
+	if err != nil {
+		return err
+	}
 
-		// Get the parent version
-		version, err := txn.GetVersion(ctx, vid)
-		if err != nil {
-			return err
-		}
-		if version == nil {
-			slog.Warn("rejecting snapshot: newer versions already deleted", "version_id", versionID.String())
-			return nil
-		}
-
-		vid = version.ParentVersionID
+	// If we got more than SnapshotSearchLen versions after this one, it's too old
+	if len(recentVersions) >= SnapshotSearchLen {
+		slog.Warn("rejecting snapshot: version too old", "version_id", versionID.String())
+		return nil
 	}
 
 	slog.Debug("accepting snapshot", "version_id", versionID.String())
@@ -277,7 +284,8 @@ func (s *Server) AddSnapshot(ctx context.Context, clientID ClientID, versionID V
 // GetSnapshot implements the GetSnapshot protocol transaction
 // It retrieves the latest snapshot for the client
 func (s *Server) GetSnapshot(ctx context.Context, clientID ClientID) (*VersionID, []byte, error) {
-	txn, err := s.storage.Txn(ctx, clientID)
+	// Use ReadCommitted for read-only snapshot retrieval
+	txn, err := s.storage.TxnWithIsolation(ctx, clientID, ReadCommitted)
 	if err != nil {
 		return nil, nil, err
 	}

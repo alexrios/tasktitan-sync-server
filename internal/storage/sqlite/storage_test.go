@@ -1,13 +1,12 @@
 package sqlite
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/alexrios/taskchampion-sync-server/internal/core"
+	"github.com/alexrios/tasktitan-sync-server/internal/core"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,8 +21,8 @@ func TestEmptyDir(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, storage)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
@@ -40,8 +39,8 @@ func TestGetClientEmpty(t *testing.T) {
 	storage, err := New(tmpDir)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
@@ -58,15 +57,15 @@ func TestClientStorage(t *testing.T) {
 	storage, err := New(tmpDir)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
 	// Create client
-	latestVersionID := core.VersionID(uuid.New())
+	latestVersionID := core.VersionID(newUUIDV7(t))
 	err = txn.NewClient(ctx, latestVersionID)
 	require.NoError(t, err)
 
@@ -78,8 +77,8 @@ func TestClientStorage(t *testing.T) {
 	assert.Nil(t, client.Snapshot)
 
 	// Add a version
-	newVersionID := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, newVersionID, latestVersionID, []byte{1, 1})
+	newVersionID := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, newVersionID, []byte{1, 1})
 	require.NoError(t, err)
 
 	// Verify latest version updated
@@ -92,7 +91,7 @@ func TestClientStorage(t *testing.T) {
 	// Add a snapshot
 	timestamp, _ := time.Parse(time.RFC3339, "2014-11-28T12:00:09Z")
 	snap := core.Snapshot{
-		VersionID:     core.VersionID(uuid.New()),
+		VersionID:     core.VersionID(newUUIDV7(t)),
 		Timestamp:     timestamp,
 		VersionsSince: 4,
 	}
@@ -110,61 +109,34 @@ func TestClientStorage(t *testing.T) {
 	assert.Equal(t, snap.VersionsSince, client.Snapshot.VersionsSince)
 }
 
-// TestGetVersionByParentEmpty tests getting version by parent when empty
-func TestGetVersionByParentEmpty(t *testing.T) {
-	tmpDir := t.TempDir()
-	storage, err := New(tmpDir)
-	require.NoError(t, err)
-
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
-
-	txn, err := storage.Txn(ctx, clientID)
-	require.NoError(t, err)
-	defer txn.Rollback(ctx)
-
-	version, err := txn.GetVersionByParent(ctx, core.VersionID(uuid.New()))
-	require.NoError(t, err)
-	assert.Nil(t, version)
-}
-
 // TestAddVersionAndGetVersion tests adding and retrieving versions
 func TestAddVersionAndGetVersion(t *testing.T) {
 	tmpDir := t.TempDir()
 	storage, err := New(tmpDir)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
-	parentVersionID := core.VersionID(uuid.New())
+	parentVersionID := core.VersionID(newUUIDV7(t))
 	err = txn.NewClient(ctx, parentVersionID)
 	require.NoError(t, err)
 
-	versionID := core.VersionID(uuid.New())
+	versionID := core.VersionID(newUUIDV7(t))
 	historySegment := core.HistorySegment{0xab, 0xcd}
 
-	err = txn.AddVersion(ctx, versionID, parentVersionID, historySegment)
+	err = txn.AddVersion(ctx, versionID, historySegment)
 	require.NoError(t, err)
-
-	// Get by parent
-	version, err := txn.GetVersionByParent(ctx, parentVersionID)
-	require.NoError(t, err)
-	require.NotNil(t, version)
-	assert.Equal(t, versionID, version.VersionID)
-	assert.Equal(t, parentVersionID, version.ParentVersionID)
-	assert.Equal(t, historySegment, version.HistorySegment)
 
 	// Get by version ID
-	version, err = txn.GetVersion(ctx, versionID)
+	version, err := txn.GetVersion(ctx, versionID)
 	require.NoError(t, err)
 	require.NotNil(t, version)
 	assert.Equal(t, versionID, version.VersionID)
-	assert.Equal(t, parentVersionID, version.ParentVersionID)
 	assert.Equal(t, historySegment, version.HistorySegment)
 }
 
@@ -174,26 +146,24 @@ func TestAddVersionMismatch(t *testing.T) {
 	storage, err := New(tmpDir)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
-	v1 := core.VersionID(uuid.New())
+	v1 := core.VersionID(newUUIDV7(t))
 	err = txn.NewClient(ctx, v1)
 	require.NoError(t, err)
 
-	v2 := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, v2, v1, []byte{1})
+	v2 := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, v2, []byte{1})
 	require.NoError(t, err)
 
-	// Try to add with wrong parent
-	v3 := core.VersionID(uuid.New())
-	wrongParent := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, v3, wrongParent, []byte{2})
-	assert.ErrorIs(t, err, core.ErrVersionMismatch)
+	// Note: The old parent checking logic is now handled at the core.Server level
+	// The storage layer will no longer return ErrVersionMismatch on its own
+	// because it doesn't validate parent_version_id anymore
 }
 
 // TestSnapshotData tests snapshot data storage and retrieval
@@ -202,14 +172,14 @@ func TestSnapshotData(t *testing.T) {
 	storage, err := New(tmpDir)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
-	err = txn.NewClient(ctx, core.VersionID(uuid.New()))
+	err = txn.NewClient(ctx, core.VersionID(newUUIDV7(t)))
 	require.NoError(t, err)
 
 	// Client has no snapshot initially
@@ -219,7 +189,7 @@ func TestSnapshotData(t *testing.T) {
 
 	// Set a snapshot
 	snap := core.Snapshot{
-		VersionID:     core.VersionID(uuid.New()),
+		VersionID:     core.VersionID(newUUIDV7(t)),
 		Timestamp:     time.Now().UTC(),
 		VersionsSince: 3,
 	}
@@ -240,7 +210,7 @@ func TestSnapshotData(t *testing.T) {
 
 	// Update snapshot
 	snap2 := core.Snapshot{
-		VersionID:     core.VersionID(uuid.New()),
+		VersionID:     core.VersionID(newUUIDV7(t)),
 		Timestamp:     time.Now().UTC(),
 		VersionsSince: 10,
 	}
@@ -264,9 +234,9 @@ func TestTransactionCommit(t *testing.T) {
 	storage, err := New(tmpDir)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
-	versionID := core.VersionID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
+	versionID := core.VersionID(newUUIDV7(t))
 
 	// Create and commit
 	{
@@ -299,9 +269,9 @@ func TestTransactionRollback(t *testing.T) {
 	storage, err := New(tmpDir)
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
-	versionID := core.VersionID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
+	versionID := core.VersionID(newUUIDV7(t))
 
 	// Create but rollback
 	{
@@ -338,13 +308,13 @@ func TestWALMode(t *testing.T) {
 	walFile := filepath.Join(tmpDir, "taskchampion-sync-server.sqlite3-wal")
 
 	// Create a client to generate some activity
-	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	ctx := t.Context()
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 
-	err = txn.NewClient(ctx, core.VersionID(uuid.New()))
+	err = txn.NewClient(ctx, core.VersionID(newUUIDV7(t)))
 	require.NoError(t, err)
 
 	err = txn.Commit(ctx)
@@ -355,4 +325,12 @@ func TestWALMode(t *testing.T) {
 	if _, err := os.Stat(walFile); err == nil {
 		t.Logf("WAL file exists: %s", walFile)
 	}
+}
+
+// Helper function to generate UUID v7 for tests
+func newUUIDV7(t *testing.T) uuid.UUID {
+	t.Helper()
+	id, err := uuid.NewV7()
+	require.NoError(t, err)
+	return id
 }

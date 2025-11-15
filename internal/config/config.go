@@ -1,0 +1,134 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/spf13/viper"
+)
+
+// Config holds all configuration for the sync server
+type Config struct {
+	Server   ServerConfig
+	Storage  StorageConfig
+	Snapshot SnapshotConfig
+}
+
+// ServerConfig holds HTTP server configuration
+type ServerConfig struct {
+	ListenAddrs    []string
+	CreateClients  bool
+	AllowClientIDs []string
+	ReadTimeout    int
+	WriteTimeout   int
+	IdleTimeout    int
+	MaxHeaderBytes int
+}
+
+// StorageConfig holds storage configuration
+type StorageConfig struct {
+	Type        string // "sqlite" or "postgres"
+	DataDir     string // For SQLite
+	DatabaseURL string // For PostgreSQL
+}
+
+// SnapshotConfig holds snapshot policy configuration
+type SnapshotConfig struct {
+	Days     int
+	Versions int
+}
+
+// Load initializes Viper and loads configuration from file, environment, and flags
+func Load(cfgFile string) (*Config, error) {
+	// Set defaults
+	setDefaults()
+
+	// Read config file if specified
+	if cfgFile != "" {
+		viper.SetConfigFile(cfgFile)
+	} else {
+		// Search for config in common locations
+		viper.AddConfigPath(".")
+		viper.AddConfigPath("$HOME/.tasktitan")
+		viper.AddConfigPath("/etc/tasktitan/")
+		viper.SetConfigName("config")
+		viper.SetConfigType("yaml")
+	}
+
+	// Read environment variables
+	viper.SetEnvPrefix("TASKTITAN")
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	viper.AutomaticEnv()
+
+	// Read config file (optional, won't error if not found)
+	if err := viper.ReadInConfig(); err != nil {
+		var configFileNotFoundError viper.ConfigFileNotFoundError
+		if !errors.As(err, &configFileNotFoundError) {
+			return nil, fmt.Errorf("error reading config file: %w", err)
+		}
+	}
+
+	// Build config using direct Viper access
+	cfg := &Config{
+		Server: ServerConfig{
+			ListenAddrs:    viper.GetStringSlice("server.listen_addrs"),
+			CreateClients:  viper.GetBool("server.create_clients"),
+			AllowClientIDs: viper.GetStringSlice("server.allow_client_ids"),
+			ReadTimeout:    viper.GetInt("server.read_timeout"),
+			WriteTimeout:   viper.GetInt("server.write_timeout"),
+			IdleTimeout:    viper.GetInt("server.idle_timeout"),
+			MaxHeaderBytes: viper.GetInt("server.max_header_bytes"),
+		},
+		Storage: StorageConfig{
+			Type:        viper.GetString("storage.type"),
+			DataDir:     viper.GetString("storage.data_dir"),
+			DatabaseURL: viper.GetString("storage.database_url"),
+		},
+		Snapshot: SnapshotConfig{
+			Days:     viper.GetInt("snapshot.days"),
+			Versions: viper.GetInt("snapshot.versions"),
+		},
+	}
+
+	return cfg, nil
+}
+
+// setDefaults sets default values for all configuration options
+func setDefaults() {
+	// Server defaults
+	viper.SetDefault("server.listen_addrs", []string{"127.0.0.1:8080"})
+	viper.SetDefault("server.create_clients", true)
+	viper.SetDefault("server.allow_client_ids", []string{})
+	viper.SetDefault("server.read_timeout", 10)
+	viper.SetDefault("server.write_timeout", 10)
+	viper.SetDefault("server.idle_timeout", 120)
+	viper.SetDefault("server.max_header_bytes", 1048576) // 1MB
+
+	// Storage defaults
+	viper.SetDefault("storage.type", "sqlite")
+	viper.SetDefault("storage.data_dir", "./data")
+	viper.SetDefault("storage.database_url", "")
+
+	// Snapshot defaults
+	viper.SetDefault("snapshot.days", 14)
+	viper.SetDefault("snapshot.versions", 100)
+}
+
+// ParseClientIDs converts string UUIDs to uuid.UUID map
+func (c *Config) ParseClientIDs() (map[uuid.UUID]bool, error) {
+	if len(c.Server.AllowClientIDs) == 0 {
+		return nil, nil
+	}
+
+	allowlist := make(map[uuid.UUID]bool)
+	for _, idStr := range c.Server.AllowClientIDs {
+		id, err := uuid.Parse(idStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid client UUID %s: %w", idStr, err)
+		}
+		allowlist[id] = true
+	}
+	return allowlist, nil
+}

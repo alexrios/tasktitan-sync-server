@@ -1,0 +1,76 @@
+# syntax=docker/dockerfile:1
+
+# Build stage
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine3.20 AS builder
+
+# Install build dependencies (gcc, musl-dev for CGO required by SQLite)
+RUN apk add --no-cache gcc musl-dev
+
+WORKDIR /build
+
+# Copy go mod files
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Copy source code
+COPY . .
+
+# Build arguments for multi-arch
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+ARG BUILD_TIME=unknown
+
+# Build the binary with CGO enabled for SQLite
+# Strip debug symbols to reduce binary size
+RUN CGO_ENABLED=1 \
+    GOOS=$TARGETOS \
+    GOARCH=$TARGETARCH \
+    go build \
+    -ldflags="-w -s -X main.Version=${VERSION} -X main.BuildTime=${BUILD_TIME}" \
+    -trimpath \
+    -o tasktitan-sync-server \
+    ./cmd/server
+
+# Runtime stage
+FROM alpine:3.20
+
+# Install ca-certificates for HTTPS and timezone data
+RUN apk add --no-cache ca-certificates tzdata
+
+# Create non-root user
+RUN addgroup -g 1000 tasktitan && \
+    adduser -D -u 1000 -G tasktitan tasktitan
+
+# Create data directory with proper permissions
+RUN mkdir -p /data && chown tasktitan:tasktitan /data
+
+WORKDIR /app
+
+# Copy binary from builder
+COPY --from=builder /build/tasktitan-sync-server /app/
+COPY --from=builder --chown=tasktitan:tasktitan /build/entrypoint-sqlite.sh /app/
+
+# Make entrypoint executable
+RUN chmod +x /app/entrypoint-sqlite.sh
+
+# Switch to non-root user
+USER tasktitan
+
+# Data volume
+VOLUME ["/data"]
+
+# Expose port
+EXPOSE 8080
+
+# Environment variables with defaults
+ENV DATA_DIR=/data \
+    LISTEN=0.0.0.0:8080 \
+    CREATE_CLIENTS=true
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/ || exit 1
+
+ENTRYPOINT ["/app/entrypoint-sqlite.sh"]
+CMD ["serve"]

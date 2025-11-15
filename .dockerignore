@@ -1,0 +1,53 @@
+# Git files
+.git
+.gitignore
+.gitattributes
+
+# Development files
+*.md
+!README.md
+docs/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Test files and data
+*_test.go
+internal/storage/*/testdata/
+testdata/
+*.test
+coverage.*
+
+# Build artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# Dependencies (will be downloaded during build)
+vendor/
+
+# Docker files
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+
+# CI/CD
+.github/
+.gitlab-ci.yml
+.travis.yml
+
+# Example configs
+*.example.yaml
+*.example.yml
+*.example.toml
+
+# Misc
+.env
+.DS_Store
+tmp/
+*.log

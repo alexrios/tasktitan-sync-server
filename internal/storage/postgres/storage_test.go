@@ -2,83 +2,30 @@ package postgres
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/alexrios/taskchampion-sync-server/internal/core"
+	"github.com/alexrios/tasktitan-sync-server/internal/core"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// getTestDatabaseURL returns the DATABASE_URL for testing or skips the test
-func getTestDatabaseURL(t *testing.T) string {
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		t.Skip("DATABASE_URL not set, skipping Postgres tests")
-	}
-	return dbURL
-}
-
-// setupTestDatabase creates tables and returns a storage instance
-func setupTestDatabase(t *testing.T) (*Storage, func()) {
-	ctx := context.Background()
-	dbURL := getTestDatabaseURL(t)
-
-	// Connect directly to create schema
-	conn, err := pgx.Connect(ctx, dbURL)
+// Helper function to generate UUID v7 for tests
+func newUUIDV7(t *testing.T) uuid.UUID {
+	t.Helper()
+	id, err := uuid.NewV7()
 	require.NoError(t, err)
-	defer conn.Close(ctx)
-
-	// Drop tables if they exist (cleanup from previous tests)
-	_, _ = conn.Exec(ctx, "DROP TABLE IF EXISTS versions CASCADE")
-	_, _ = conn.Exec(ctx, "DROP TABLE IF EXISTS clients CASCADE")
-
-	// Create schema
-	schema := `
-		CREATE TABLE clients (
-			client_id UUID PRIMARY KEY,
-			latest_version_id UUID default '00000000-0000-0000-0000-000000000000',
-			snapshot_version_id UUID,
-			versions_since_snapshot INTEGER,
-			snapshot_timestamp BIGINT,
-			snapshot BYTEA);
-
-		CREATE TABLE versions (
-			client_id UUID NOT NULL,
-			FOREIGN KEY(client_id) REFERENCES clients (client_id) ON DELETE CASCADE,
-			version_id UUID NOT NULL,
-			parent_version_id UUID,
-			history_segment BYTEA,
-			CONSTRAINT versions_pkey PRIMARY KEY (client_id, version_id)
-		);
-		CREATE INDEX versions_by_parent ON versions (parent_version_id);
-	`
-
-	_, err = conn.Exec(ctx, schema)
-	require.NoError(t, err)
-
-	// Create storage
-	storage, err := New(ctx, dbURL)
-	require.NoError(t, err)
-
-	// Return cleanup function
-	cleanup := func() {
-		storage.Close()
-	}
-
-	return storage, cleanup
+	return id
 }
 
 // TestGetClientEmpty tests getting a non-existent client
 func TestGetClientEmpty(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
@@ -91,18 +38,18 @@ func TestGetClientEmpty(t *testing.T) {
 
 // TestClientStorage tests full client lifecycle
 func TestClientStorage(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
 	// Create client
-	latestVersionID := core.VersionID(uuid.New())
+	latestVersionID := core.VersionID(newUUIDV7(t))
 	err = txn.NewClient(ctx, latestVersionID)
 	require.NoError(t, err)
 
@@ -114,8 +61,8 @@ func TestClientStorage(t *testing.T) {
 	assert.Nil(t, client.Snapshot)
 
 	// Add a version
-	newVersionID := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, newVersionID, latestVersionID, []byte{1, 1})
+	newVersionID := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, newVersionID, core.HistorySegment{1, 1})
 	require.NoError(t, err)
 
 	// Verify latest version updated
@@ -128,7 +75,7 @@ func TestClientStorage(t *testing.T) {
 	// Add a snapshot
 	timestamp, _ := time.Parse(time.RFC3339, "2014-11-28T12:00:09Z")
 	snap := core.Snapshot{
-		VersionID:     core.VersionID(uuid.New()),
+		VersionID:     core.VersionID(newUUIDV7(t)),
 		Timestamp:     timestamp,
 		VersionsSince: 4,
 	}
@@ -150,105 +97,102 @@ func TestClientStorage(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestGetVersionByParentEmpty tests getting version by parent when empty
-func TestGetVersionByParentEmpty(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+// TestGetVersionsAfterEmpty tests getting versions when empty
+func TestGetVersionsAfterEmpty(t *testing.T) {
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
-	version, err := txn.GetVersionByParent(ctx, core.VersionID(uuid.New()))
+	versions, err := txn.GetVersionsAfter(ctx, core.VersionID(newUUIDV7(t)), 0)
 	require.NoError(t, err)
-	assert.Nil(t, version)
+	assert.Empty(t, versions)
 }
 
 // TestAddVersionAndGetVersion tests adding and retrieving versions
 func TestAddVersionAndGetVersion(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
-	parentVersionID := core.VersionID(uuid.New())
-	err = txn.NewClient(ctx, parentVersionID)
+	initialVersionID := core.VersionID(newUUIDV7(t))
+	err = txn.NewClient(ctx, initialVersionID)
 	require.NoError(t, err)
 
-	versionID := core.VersionID(uuid.New())
+	versionID := core.VersionID(newUUIDV7(t))
 	historySegment := core.HistorySegment{0xab, 0xcd}
 
-	err = txn.AddVersion(ctx, versionID, parentVersionID, historySegment)
+	err = txn.AddVersion(ctx, versionID, historySegment)
 	require.NoError(t, err)
-
-	// Get by parent
-	version, err := txn.GetVersionByParent(ctx, parentVersionID)
-	require.NoError(t, err)
-	require.NotNil(t, version)
-	assert.Equal(t, versionID, version.VersionID)
-	assert.Equal(t, parentVersionID, version.ParentVersionID)
-	assert.Equal(t, historySegment, version.HistorySegment)
 
 	// Get by version ID
-	version, err = txn.GetVersion(ctx, versionID)
+	version, err := txn.GetVersion(ctx, versionID)
 	require.NoError(t, err)
 	require.NotNil(t, version)
 	assert.Equal(t, versionID, version.VersionID)
-	assert.Equal(t, parentVersionID, version.ParentVersionID)
 	assert.Equal(t, historySegment, version.HistorySegment)
 
 	err = txn.Commit(ctx)
 	require.NoError(t, err)
 }
 
-// TestAddVersionMismatch tests that version mismatch is detected
-func TestAddVersionMismatch(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+// TestGetVersionsAfter tests retrieving multiple versions
+func TestGetVersionsAfter(t *testing.T) {
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
-	v1 := core.VersionID(uuid.New())
+	v1 := core.VersionID(newUUIDV7(t))
 	err = txn.NewClient(ctx, v1)
 	require.NoError(t, err)
 
-	v2 := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, v2, v1, []byte{1})
+	// Add multiple versions
+	v2 := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, v2, core.HistorySegment{1})
 	require.NoError(t, err)
 
-	// Try to add with wrong parent
-	v3 := core.VersionID(uuid.New())
-	wrongParent := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, v3, wrongParent, []byte{2})
-	assert.ErrorIs(t, err, core.ErrVersionMismatch)
+	v3 := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, v3, core.HistorySegment{2})
+	require.NoError(t, err)
+
+	// Get versions after v1
+	versions, err := txn.GetVersionsAfter(ctx, v1, 0)
+	require.NoError(t, err)
+	assert.Len(t, versions, 2)
+	assert.Equal(t, v2, versions[0].VersionID)
+	assert.Equal(t, v3, versions[1].VersionID)
 }
 
 // TestSnapshotData tests snapshot data storage and retrieval
 func TestSnapshotData(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
 
-	err = txn.NewClient(ctx, core.VersionID(uuid.New()))
+	err = txn.NewClient(ctx, core.VersionID(newUUIDV7(t)))
 	require.NoError(t, err)
 
 	// Client has no snapshot initially
@@ -258,7 +202,7 @@ func TestSnapshotData(t *testing.T) {
 
 	// Set a snapshot
 	snap := core.Snapshot{
-		VersionID:     core.VersionID(uuid.New()),
+		VersionID:     core.VersionID(newUUIDV7(t)),
 		Timestamp:     time.Now().UTC(),
 		VersionsSince: 3,
 	}
@@ -279,7 +223,7 @@ func TestSnapshotData(t *testing.T) {
 
 	// Update snapshot
 	snap2 := core.Snapshot{
-		VersionID:     core.VersionID(uuid.New()),
+		VersionID:     core.VersionID(newUUIDV7(t)),
 		Timestamp:     time.Now().UTC(),
 		VersionsSince: 10,
 	}
@@ -303,12 +247,12 @@ func TestSnapshotData(t *testing.T) {
 
 // TestTransactionCommit tests that committed changes persist
 func TestTransactionCommit(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
-	versionID := core.VersionID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
+	versionID := core.VersionID(newUUIDV7(t))
 
 	// Create and commit
 	{
@@ -337,12 +281,12 @@ func TestTransactionCommit(t *testing.T) {
 
 // TestTransactionRollback tests that rolled back changes don't persist
 func TestTransactionRollback(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
-	versionID := core.VersionID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
+	versionID := core.VersionID(newUUIDV7(t))
 
 	// Create but rollback
 	{
@@ -370,12 +314,12 @@ func TestTransactionRollback(t *testing.T) {
 
 // TestConcurrentAccess tests that different clients can write concurrently
 func TestConcurrentAccess(t *testing.T) {
-	storage, cleanup := setupTestDatabase(t)
-	defer cleanup()
+	t.Parallel()
+	storage := newTestDB(t)
 
 	ctx := context.Background()
-	client1 := core.ClientID(uuid.New())
-	client2 := core.ClientID(uuid.New())
+	client1 := core.ClientID(newUUIDV7(t))
+	client2 := core.ClientID(newUUIDV7(t))
 
 	// Create two clients concurrently
 	done := make(chan error, 2)
@@ -388,7 +332,7 @@ func TestConcurrentAccess(t *testing.T) {
 		}
 		defer txn.Rollback(ctx)
 
-		err = txn.NewClient(ctx, core.VersionID(uuid.New()))
+		err = txn.NewClient(ctx, core.VersionID(newUUIDV7(t)))
 		if err != nil {
 			done <- err
 			return
@@ -405,7 +349,7 @@ func TestConcurrentAccess(t *testing.T) {
 		}
 		defer txn.Rollback(ctx)
 
-		err = txn.NewClient(ctx, core.VersionID(uuid.New()))
+		err = txn.NewClient(ctx, core.VersionID(newUUIDV7(t)))
 		if err != nil {
 			done <- err
 			return

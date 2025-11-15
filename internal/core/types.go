@@ -98,10 +98,10 @@ type Snapshot struct {
 }
 
 // Version represents a version in the version chain
+// With UUIDv7, ordering is implicit in VersionID, so ParentVersionID is not needed
 type Version struct {
-	VersionID       VersionID
-	ParentVersionID VersionID
-	HistorySegment  HistorySegment
+	VersionID      VersionID
+	HistorySegment HistorySegment
 }
 
 // GetVersionStatus represents the status of a GetChildVersion operation
@@ -118,10 +118,9 @@ const (
 
 // GetVersionResult is the result of a GetChildVersion operation
 type GetVersionResult struct {
-	Status          GetVersionStatus
-	VersionID       VersionID      // Only valid when Status == GetVersionSuccess
-	ParentVersionID VersionID      // Only valid when Status == GetVersionSuccess
-	HistorySegment  HistorySegment // Only valid when Status == GetVersionSuccess
+	Status         GetVersionStatus
+	VersionID      VersionID      // Only valid when Status == GetVersionSuccess
+	HistorySegment HistorySegment // Only valid when Status == GetVersionSuccess
 }
 
 // AddVersionStatus represents the status of an AddVersion operation

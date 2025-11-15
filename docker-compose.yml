@@ -1,0 +1,102 @@
+version: '3.8'
+
+services:
+  # SQLite backend (uncomment to use)
+  # tasktitan-sqlite:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile-sqlite
+  #   container_name: tasktitan-sync-server-sqlite
+  #   restart: unless-stopped
+  #   volumes:
+  #     - tasktitan-data:/data
+  #   environment:
+  #     - DATA_DIR=/data
+  #     - LISTEN=0.0.0.0:8080
+  #     - CREATE_CLIENTS=true
+  #     # Optional: Client ID allowlist (comma-separated UUIDs)
+  #     # - CLIENT_ID_ALLOWLIST=uuid1,uuid2,uuid3
+  #   ports:
+  #     - "8080:8080"
+  #   healthcheck:
+  #     test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/"]
+  #     interval: 30s
+  #     timeout: 3s
+  #     retries: 3
+  #     start_period: 5s
+
+  # PostgreSQL backend (recommended for production)
+  postgres:
+    image: postgres:17-alpine
+    container_name: tasktitan-postgres
+    restart: unless-stopped
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=tasktitan
+      - POSTGRES_USER=tasktitan
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changeme}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tasktitan"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tasktitan-network
+
+  tasktitan-postgres:
+    build:
+      context: .
+      dockerfile: Dockerfile-postgres
+    container_name: tasktitan-sync-server-postgres
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://tasktitan:${POSTGRES_PASSWORD:-changeme}@postgres:5432/tasktitan?sslmode=disable
+      - LISTEN=0.0.0.0:8080
+      - CREATE_CLIENTS=true
+      # Optional: Client ID allowlist (comma-separated UUIDs)
+      # - CLIENT_ID_ALLOWLIST=uuid1,uuid2,uuid3
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks:
+      - tasktitan-network
+
+  # Optional: Caddy reverse proxy with automatic HTTPS
+  # Uncomment to enable TLS with Let's Encrypt
+  # caddy:
+  #   image: caddy:2-alpine
+  #   container_name: tasktitan-caddy
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #     - "443:443/udp"  # HTTP/3
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #     - caddy-config:/config
+  #   environment:
+  #     - DOMAIN=${DOMAIN:-sync.example.com}
+  #   networks:
+  #     - tasktitan-network
+  #   depends_on:
+  #     - tasktitan-postgres
+
+networks:
+  tasktitan-network:
+    driver: bridge
+
+volumes:
+  # tasktitan-data:  # Uncomment for SQLite
+  postgres-data:
+  # caddy-data:      # Uncomment for Caddy
+  # caddy-config:    # Uncomment for Caddy

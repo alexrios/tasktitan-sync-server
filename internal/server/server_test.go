@@ -8,11 +8,19 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/alexrios/taskchampion-sync-server/internal/core"
+	"github.com/alexrios/tasktitan-sync-server/internal/core"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Helper function to generate UUID v7 for tests
+func newUUIDV7(t *testing.T) uuid.UUID {
+	t.Helper()
+	id, err := uuid.NewV7()
+	require.NoError(t, err)
+	return id
+}
 
 // TestHandleIndex tests the index endpoint
 func TestHandleIndex(t *testing.T) {
@@ -35,7 +43,7 @@ func TestHandleGetChildVersion_MissingClientID(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	parentVersionID := uuid.New()
+	parentVersionID := newUUIDV7(t)
 	req := httptest.NewRequest("GET", "/v1/client/get-child-version/"+parentVersionID.String(), nil)
 	w := httptest.NewRecorder()
 
@@ -51,7 +59,7 @@ func TestHandleGetChildVersion_InvalidClientID(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	parentVersionID := uuid.New()
+	parentVersionID := newUUIDV7(t)
 	req := httptest.NewRequest("GET", "/v1/client/get-child-version/"+parentVersionID.String(), nil)
 	req.Header.Set(ClientIDHeader, "not-a-uuid")
 	w := httptest.NewRecorder()
@@ -68,7 +76,7 @@ func TestHandleGetChildVersion_InvalidParentVersionID(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	clientID := uuid.New()
+	clientID := newUUIDV7(t)
 	req := httptest.NewRequest("GET", "/v1/client/get-child-version/not-a-uuid", nil)
 	req.Header.Set(ClientIDHeader, clientID.String())
 	w := httptest.NewRecorder()
@@ -86,7 +94,7 @@ func TestHandleGetChildVersion_NotFound(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client
 	txn, err := storage.Txn(ctx, clientID)
@@ -95,7 +103,7 @@ func TestHandleGetChildVersion_NotFound(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, txn.Commit(ctx))
 
-	parentVersionID := uuid.New()
+	parentVersionID := newUUIDV7(t)
 	req := httptest.NewRequest("GET", "/v1/client/get-child-version/"+parentVersionID.String(), nil)
 	req.Header.Set(ClientIDHeader, uuid.UUID(clientID).String())
 	w := httptest.NewRecorder()
@@ -112,7 +120,7 @@ func TestHandleGetChildVersion_Success(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add version
 	txn, err := storage.Txn(ctx, clientID)
@@ -122,9 +130,9 @@ func TestHandleGetChildVersion_Success(t *testing.T) {
 	err = txn.NewClient(ctx, parentVersionID)
 	require.NoError(t, err)
 
-	versionID := core.VersionID(uuid.New())
+	versionID := core.VersionID(newUUIDV7(t))
 	historySegment := core.HistorySegment{0xab, 0xcd}
-	err = txn.AddVersion(ctx, versionID, parentVersionID, historySegment)
+	err = txn.AddVersion(ctx, versionID, historySegment)
 	require.NoError(t, err)
 	require.NoError(t, txn.Commit(ctx))
 
@@ -148,7 +156,7 @@ func TestHandleGetChildVersion_Gone(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add a version
 	txn, err := storage.Txn(ctx, clientID)
@@ -159,13 +167,13 @@ func TestHandleGetChildVersion_Gone(t *testing.T) {
 	require.NoError(t, err)
 
 	// Add one version
-	v1 := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, v1, v0, core.HistorySegment{1})
+	v1 := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, v1, core.HistorySegment{1})
 	require.NoError(t, err)
 
 	// Add another version so v0 is not the latest
-	v2 := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, v2, v1, core.HistorySegment{2})
+	v2 := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, v2, core.HistorySegment{2})
 	require.NoError(t, err)
 
 	require.NoError(t, txn.Commit(ctx))
@@ -173,7 +181,7 @@ func TestHandleGetChildVersion_Gone(t *testing.T) {
 	// Try to get child of v0 - v1 exists, so it should succeed
 	// To get "Gone", we need to request a non-existent old parent
 	// Let's request child of a random old version that doesn't exist
-	oldVersion := core.VersionID(uuid.New())
+	oldVersion := core.VersionID(newUUIDV7(t))
 	req := httptest.NewRequest("GET", "/v1/client/get-child-version/"+uuid.UUID(oldVersion).String(), nil)
 	req.Header.Set(ClientIDHeader, uuid.UUID(clientID).String())
 	w := httptest.NewRecorder()
@@ -190,9 +198,9 @@ func TestHandleAddVersion_MissingContentType(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	parentVersionID := uuid.New()
+	parentVersionID := newUUIDV7(t)
 	req := httptest.NewRequest("POST", "/v1/client/add-version/"+parentVersionID.String(), bytes.NewReader([]byte{1, 2, 3}))
-	req.Header.Set(ClientIDHeader, uuid.New().String())
+	req.Header.Set(ClientIDHeader, newUUIDV7(t).String())
 	w := httptest.NewRecorder()
 
 	server.ServeHTTP(w, req)
@@ -207,9 +215,9 @@ func TestHandleAddVersion_EmptyBody(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	parentVersionID := uuid.New()
+	parentVersionID := newUUIDV7(t)
 	req := httptest.NewRequest("POST", "/v1/client/add-version/"+parentVersionID.String(), bytes.NewReader([]byte{}))
-	req.Header.Set(ClientIDHeader, uuid.New().String())
+	req.Header.Set(ClientIDHeader, newUUIDV7(t).String())
 	req.Header.Set("Content-Type", HistorySegmentContentType)
 	w := httptest.NewRecorder()
 
@@ -226,7 +234,7 @@ func TestHandleAddVersion_Success(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client
 	txn, err := storage.Txn(ctx, clientID)
@@ -272,7 +280,7 @@ func TestHandleAddVersion_AutoCreateClient(t *testing.T) {
 	server := New(config, coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Don't create client - let server auto-create
 	parentVersionID := core.NilVersionID
@@ -306,7 +314,7 @@ func TestHandleAddVersion_NoCreateClient(t *testing.T) {
 	config.CreateClients = false
 	server := New(config, coreServer)
 
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 	parentVersionID := core.NilVersionID
 
 	historySegment := []byte{0xab, 0xcd}
@@ -327,7 +335,7 @@ func TestHandleAddVersion_Conflict(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add a version
 	txn, err := storage.Txn(ctx, clientID)
@@ -337,8 +345,8 @@ func TestHandleAddVersion_Conflict(t *testing.T) {
 	err = txn.NewClient(ctx, v0)
 	require.NoError(t, err)
 
-	v1 := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, v1, v0, core.HistorySegment{1})
+	v1 := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, v1, core.HistorySegment{1})
 	require.NoError(t, err)
 	require.NoError(t, txn.Commit(ctx))
 
@@ -368,7 +376,7 @@ func TestHandleAddVersion_SnapshotUrgency(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client first
 	err := coreServer.CreateClient(ctx, clientID)
@@ -429,9 +437,9 @@ func TestHandleAddSnapshot_MissingContentType(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	versionID := uuid.New()
+	versionID := newUUIDV7(t)
 	req := httptest.NewRequest("POST", "/v1/client/add-snapshot/"+versionID.String(), bytes.NewReader([]byte{1, 2, 3}))
-	req.Header.Set(ClientIDHeader, uuid.New().String())
+	req.Header.Set(ClientIDHeader, newUUIDV7(t).String())
 	w := httptest.NewRecorder()
 
 	server.ServeHTTP(w, req)
@@ -447,7 +455,7 @@ func TestHandleAddSnapshot_Success(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add version
 	txn, err := storage.Txn(ctx, clientID)
@@ -457,8 +465,8 @@ func TestHandleAddSnapshot_Success(t *testing.T) {
 	err = txn.NewClient(ctx, v0)
 	require.NoError(t, err)
 
-	versionID := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, versionID, v0, core.HistorySegment{1})
+	versionID := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, versionID, core.HistorySegment{1})
 	require.NoError(t, err)
 	require.NoError(t, txn.Commit(ctx))
 
@@ -490,7 +498,7 @@ func TestHandleGetSnapshot_NotFound(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client without snapshot
 	txn, err := storage.Txn(ctx, clientID)
@@ -515,7 +523,7 @@ func TestHandleGetSnapshot_Success(t *testing.T) {
 	server := New(DefaultConfig(), coreServer)
 
 	ctx := context.Background()
-	clientID := core.ClientID(uuid.New())
+	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client, add version, and snapshot
 	txn, err := storage.Txn(ctx, clientID)
@@ -525,8 +533,8 @@ func TestHandleGetSnapshot_Success(t *testing.T) {
 	err = txn.NewClient(ctx, v0)
 	require.NoError(t, err)
 
-	versionID := core.VersionID(uuid.New())
-	err = txn.AddVersion(ctx, versionID, v0, core.HistorySegment{1})
+	versionID := core.VersionID(newUUIDV7(t))
+	err = txn.AddVersion(ctx, versionID, core.HistorySegment{1})
 	require.NoError(t, err)
 
 	snapshotData := []byte{9, 8, 7, 6}
@@ -556,7 +564,7 @@ func TestClientIDAllowlist(t *testing.T) {
 	storage := core.NewInMemoryStorage()
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 
-	allowedClientID := uuid.New()
+	allowedClientID := newUUIDV7(t)
 	config := Config{
 		CreateClients: true,
 		ClientIDAllowlist: map[uuid.UUID]bool{
@@ -576,7 +584,7 @@ func TestClientIDAllowlist(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
 	// Test disallowed client
-	disallowedClientID := uuid.New()
+	disallowedClientID := newUUIDV7(t)
 	req = httptest.NewRequest("GET", "/v1/client/snapshot", nil)
 	req.Header.Set(ClientIDHeader, disallowedClientID.String())
 	w = httptest.NewRecorder()

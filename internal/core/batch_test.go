@@ -212,16 +212,13 @@ func testGetVersionsAfterImplementation(t *testing.T, ctx context.Context, stora
 
 	// Add versions
 	var versionIDs []VersionID
-	parentID := VersionID(uuid.Nil)
-
 	for i := 0; i < 5; i++ {
 		versionID := VersionID(newUUIDV7(t))
 		versionIDs = append(versionIDs, versionID)
 
-		err = txn.AddVersion(ctx, versionID, parentID, []byte{byte(i)})
+		err = txn.AddVersion(ctx, versionID, []byte{byte(i)})
 		require.NoError(t, err)
 
-		parentID = versionID
 		time.Sleep(2 * time.Millisecond) // Ensure different timestamps
 	}
 
@@ -297,9 +294,8 @@ func BenchmarkGetVersionsBatch(b *testing.B) {
 				}
 
 				versions = append(versions, &Version{
-					VersionID:       result.VersionID,
-					ParentVersionID: result.ParentVersionID,
-					HistorySegment:  result.HistorySegment,
+					VersionID:      result.VersionID,
+					HistorySegment: result.HistorySegment,
 				})
 				parentID = result.VersionID
 			}
