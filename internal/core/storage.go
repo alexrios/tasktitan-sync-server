@@ -26,6 +26,12 @@ type StorageTxn interface {
 	// Returns nil if no child exists
 	GetVersionByParent(ctx context.Context, parentVersionID VersionID) (*Version, error)
 
+	// GetVersionsAfter retrieves versions after a given version ID, in chronological order
+	// This leverages UUIDv7's natural ordering for efficient range queries
+	// Returns up to 'limit' versions. Use limit=0 for no limit.
+	// Returns empty slice if no versions exist after the given ID
+	GetVersionsAfter(ctx context.Context, afterVersionID VersionID, limit int) ([]*Version, error)
+
 	// GetSnapshotData retrieves the snapshot data for a given version ID
 	// Returns nil if no snapshot exists for that version
 	GetSnapshotData(ctx context.Context, versionID VersionID) ([]byte, error)

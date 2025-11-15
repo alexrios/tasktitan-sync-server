@@ -165,6 +165,51 @@ func (t *Txn) GetVersionByParent(ctx context.Context, parentVersionID core.Versi
 	)
 }
 
+// GetVersionsAfter retrieves versions after a given version ID, in chronological order
+func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionID, limit int) ([]*core.Version, error) {
+	query := `
+		SELECT version_id, parent_version_id, history_segment
+		FROM versions
+		WHERE client_id = $1 AND version_id > $2
+		ORDER BY version_id ASC`
+
+	var args []interface{}
+	args = append(args, uuid.UUID(t.clientID), uuid.UUID(afterVersionID))
+
+	if limit > 0 {
+		query += " LIMIT $3"
+		args = append(args, limit)
+	}
+
+	rows, err := t.tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("error querying versions: %w", err)
+	}
+	defer rows.Close()
+
+	var versions []*core.Version
+	for rows.Next() {
+		var versionID, parentVersionID uuid.UUID
+		var historySegment []byte
+
+		if err := rows.Scan(&versionID, &parentVersionID, &historySegment); err != nil {
+			return nil, fmt.Errorf("error scanning version: %w", err)
+		}
+
+		versions = append(versions, &core.Version{
+			VersionID:       core.VersionID(versionID),
+			ParentVersionID: core.VersionID(parentVersionID),
+			HistorySegment:  historySegment,
+		})
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating versions: %w", err)
+	}
+
+	return versions, nil
+}
+
 // getVersionImpl is a helper for version queries
 func (t *Txn) getVersionImpl(ctx context.Context, query string, versionIDArg core.VersionID) (*core.Version, error) {
 	var versionID, parentVersionID uuid.UUID

@@ -60,6 +60,7 @@ func New(directory string) (*Storage, error) {
 			history_segment BLOB
 		)`,
 		`CREATE INDEX IF NOT EXISTS versions_by_parent ON versions (parent_version_id)`,
+		`CREATE INDEX IF NOT EXISTS versions_client_version ON versions (client_id, version_id)`,
 	}
 
 	for _, query := range schema {
@@ -249,6 +250,67 @@ func (t *Txn) getVersionImpl(ctx context.Context, query string, versionIDArg cor
 		ParentVersionID: core.VersionID(parentVersionID),
 		HistorySegment:  historySegment,
 	}, nil
+}
+
+// GetVersionsAfter retrieves versions after a given version ID, in chronological order
+func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionID, limit int) ([]*core.Version, error) {
+	query := `
+		SELECT version_id, parent_version_id, history_segment
+		FROM versions
+		WHERE client_id = ? AND version_id > ?
+		ORDER BY version_id ASC`
+
+	var rows *sql.Rows
+	var err error
+
+	if limit > 0 {
+		query += " LIMIT ?"
+		rows, err = t.conn.QueryContext(ctx, query,
+			uuidToString(uuid.UUID(t.clientID)),
+			uuidToString(uuid.UUID(afterVersionID)),
+			limit)
+	} else {
+		rows, err = t.conn.QueryContext(ctx, query,
+			uuidToString(uuid.UUID(t.clientID)),
+			uuidToString(uuid.UUID(afterVersionID)))
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("error querying versions: %w", err)
+	}
+	defer rows.Close()
+
+	var versions []*core.Version
+	for rows.Next() {
+		var versionIDStr, parentVersionIDStr string
+		var historySegment []byte
+
+		if err := rows.Scan(&versionIDStr, &parentVersionIDStr, &historySegment); err != nil {
+			return nil, fmt.Errorf("error scanning version: %w", err)
+		}
+
+		versionID, err := stringToUUID(versionIDStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid version_id: %w", err)
+		}
+
+		parentVersionID, err := stringToUUID(parentVersionIDStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid parent_version_id: %w", err)
+		}
+
+		versions = append(versions, &core.Version{
+			VersionID:       core.VersionID(versionID),
+			ParentVersionID: core.VersionID(parentVersionID),
+			HistorySegment:  historySegment,
+		})
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating versions: %w", err)
+	}
+
+	return versions, nil
 }
 
 // GetSnapshotData retrieves the snapshot data for a given version ID

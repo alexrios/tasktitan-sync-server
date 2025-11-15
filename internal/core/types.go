@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/binary"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +29,56 @@ func (v VersionID) String() string {
 // IsNil returns true if this is the nil version ID
 func (v VersionID) IsNil() bool {
 	return uuid.UUID(v) == uuid.Nil
+}
+
+// GetTimestamp extracts the Unix timestamp from a UUIDv7.
+// UUIDv7 stores a 48-bit Unix timestamp in milliseconds in its first 6 bytes.
+// This function returns the embedded timestamp as a time.Time value.
+// If the UUID is nil or not a valid UUIDv7, it returns the zero time.
+func (v VersionID) GetTimestamp() time.Time {
+	if v.IsNil() {
+		return time.Time{}
+	}
+
+	u := uuid.UUID(v)
+	// The first 48 bits (6 bytes) contain the Unix timestamp in milliseconds
+	// We need to extract these bits and convert to int64
+	var timestampMs int64
+
+	// Create a byte slice with leading zeros for the full 64-bit value
+	timestampBytes := make([]byte, 8)
+	copy(timestampBytes[2:], u[0:6]) // Copy the 6 timestamp bytes
+
+	// Convert to uint64 and then to int64
+	timestampMs = int64(binary.BigEndian.Uint64(timestampBytes))
+
+	return time.UnixMilli(timestampMs)
+}
+
+// CreateUUIDv7LowerBound creates a UUIDv7 lower bound for a given time.
+// This is useful for range queries to find all versions created after a specific time.
+// The returned UUID has the timestamp set to the given time, with all random bits set to zero.
+func CreateUUIDv7LowerBound(t time.Time) uuid.UUID {
+	timestampMs := uint64(t.UnixMilli())
+	var u [16]byte
+
+	// Set first 48 bits to timestamp (6 bytes)
+	// We need to put the 48-bit timestamp in the first 6 bytes
+	timestampBytes := make([]byte, 8)
+	binary.BigEndian.PutUint64(timestampBytes, timestampMs)
+	copy(u[0:6], timestampBytes[2:]) // Skip the first 2 bytes (they're zeros for a 48-bit value)
+
+	// Set version bits (0111 = version 7) at bits 48-51
+	// This is the high nibble of byte 6
+	u[6] = (u[6] & 0x0F) | 0x70
+
+	// Set variant bits (10 = RFC 4122 variant) at bits 64-65
+	// This is bits 6-7 of byte 8
+	u[8] = (u[8] & 0x3F) | 0x80
+
+	// Rest of the bytes remain zero (lower bound)
+
+	return uuid.UUID(u)
 }
 
 // HistorySegment is an opaque binary blob representing task changes

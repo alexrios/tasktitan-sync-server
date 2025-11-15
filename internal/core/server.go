@@ -2,16 +2,22 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// SNAPSHOT_SEARCH_LEN is the number of versions to search back from the latest
+// SnapshotSearchLen is the number of versions to search back from the latest
 // to find the version for a newly-added snapshot. Snapshots for versions older
 // than this will be rejected.
-const SNAPSHOT_SEARCH_LEN = 5
+const SnapshotSearchLen = 5
+
+// SnapshotMaxAge is the maximum age for a snapshot to be accepted without
+// walking the version chain. If a snapshot is older than this duration compared
+// to the latest version, it's immediately rejected as too old.
+const SnapshotMaxAge = 5 * time.Minute
 
 // Server implements the TaskChampion sync protocol
 type Server struct {
@@ -34,7 +40,12 @@ func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentV
 	if err != nil {
 		return nil, err
 	}
-	defer txn.Rollback(ctx)
+	defer func(txn StorageTxn, ctx context.Context) {
+		err := txn.Rollback(ctx)
+		if err != nil {
+			fmt.Println("error rolling back:", err)
+		}
+	}(txn, ctx)
 
 	client, err := txn.GetClient(ctx)
 	if err != nil {
@@ -68,6 +79,32 @@ func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentV
 	return &GetVersionResult{Status: GetVersionGone}, nil
 }
 
+// GetVersionsBatch retrieves multiple versions after a given version ID
+// This method leverages UUIDv7's natural ordering for efficient batch retrieval
+// Returns versions in chronological order (oldest to newest)
+func (s *Server) GetVersionsBatch(ctx context.Context, clientID ClientID, afterVersionID VersionID, limit int) ([]*Version, error) {
+	txn, err := s.storage.Txn(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	defer txn.Rollback(ctx)
+
+	client, err := txn.GetClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, ErrNoSuchClient
+	}
+
+	versions, err := txn.GetVersionsAfter(ctx, afterVersionID, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return versions, nil
+}
+
 // AddVersion implements the AddVersion protocol transaction
 // It adds a new version to the version chain
 func (s *Server) AddVersion(ctx context.Context, clientID ClientID, parentVersionID VersionID, historySegment HistorySegment) (*AddVersionResult, SnapshotUrgency, error) {
@@ -97,7 +134,11 @@ func (s *Server) AddVersion(ctx context.Context, clientID ClientID, parentVersio
 	}
 
 	// Generate a new version ID
-	versionID := VersionID(uuid.New())
+	uuidv7, err := uuid.NewV7()
+	if err != nil {
+		return nil, SnapshotNone, err
+	}
+	versionID := VersionID(uuidv7)
 	slog.Debug("add_version request accepted", "new_version_id", versionID.String())
 
 	// Update the database
@@ -158,9 +199,28 @@ func (s *Server) AddSnapshot(ctx context.Context, clientID ClientID, versionID V
 		return nil
 	}
 
+	// Fast timestamp-based check to reject old snapshots before walking the chain
+	// This optimization leverages UUIDv7's embedded timestamp to avoid expensive chain walking
+	if !client.LatestVersionID.IsNil() && !versionID.IsNil() {
+		latestTime := client.LatestVersionID.GetTimestamp()
+		snapshotTime := versionID.GetTimestamp()
+
+		// Reject if snapshot is older than SnapshotMaxAge compared to latest version
+		if !latestTime.IsZero() && !snapshotTime.IsZero() {
+			age := latestTime.Sub(snapshotTime)
+			if age > SnapshotMaxAge {
+				slog.Debug("rejecting snapshot: too old based on timestamp",
+					"version_id", versionID.String(),
+					"age", age,
+					"max_age", SnapshotMaxAge)
+				return nil
+			}
+		}
+	}
+
 	// Look for this version in the history, starting at the latest version
-	// Only search for SNAPSHOT_SEARCH_LEN versions
-	searchLen := SNAPSHOT_SEARCH_LEN
+	// Only search for SnapshotSearchLen versions
+	searchLen := SnapshotSearchLen
 	vid := client.LatestVersionID
 
 	var lastSnapshot *VersionID

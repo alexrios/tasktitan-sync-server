@@ -124,6 +124,48 @@ func (t *inMemoryTxn) GetVersionByParent(ctx context.Context, parentVersionID Ve
 	return t.GetVersion(ctx, VersionID(versionID))
 }
 
+// GetVersionsAfter retrieves versions after a given version ID, in chronological order
+func (t *inMemoryTxn) GetVersionsAfter(ctx context.Context, afterVersionID VersionID, limit int) ([]*Version, error) {
+	var versions []*Version
+
+	// Iterate through all versions for this client
+	for key, version := range t.storage.versions {
+		// Only consider versions for this client
+		if key.ClientID != uuid.UUID(t.clientID) {
+			continue
+		}
+
+		// Only include versions after the given ID (using string comparison for UUIDv7 ordering)
+		if key.VersionID.String() > uuid.UUID(afterVersionID).String() {
+			// Create a copy of the version
+			v := &Version{
+				VersionID:       version.VersionID,
+				ParentVersionID: version.ParentVersionID,
+				HistorySegment:  make(HistorySegment, len(version.HistorySegment)),
+			}
+			copy(v.HistorySegment, version.HistorySegment)
+			versions = append(versions, v)
+		}
+	}
+
+	// Sort versions by VersionID (UUIDv7 natural ordering)
+	// We can use string comparison since UUIDv7 has lexical ordering that matches chronological order
+	for i := 0; i < len(versions)-1; i++ {
+		for j := i + 1; j < len(versions); j++ {
+			if uuid.UUID(versions[i].VersionID).String() > uuid.UUID(versions[j].VersionID).String() {
+				versions[i], versions[j] = versions[j], versions[i]
+			}
+		}
+	}
+
+	// Apply limit if specified
+	if limit > 0 && len(versions) > limit {
+		versions = versions[:limit]
+	}
+
+	return versions, nil
+}
+
 // GetSnapshotData retrieves snapshot data
 func (t *inMemoryTxn) GetSnapshotData(ctx context.Context, versionID VersionID) ([]byte, error) {
 	data, ok := t.storage.snapshots[uuid.UUID(versionID)]

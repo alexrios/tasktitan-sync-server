@@ -2,10 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/alexrios/taskchampion-sync-server/internal/core"
@@ -22,10 +25,10 @@ const (
 
 // Headers
 const (
-	ClientIDHeader         = "X-Client-Id"
-	VersionIDHeader        = "X-Version-Id"
-	ParentVersionIDHeader  = "X-Parent-Version-Id"
-	SnapshotRequestHeader  = "X-Snapshot-Request"
+	ClientIDHeader        = "X-Client-Id"
+	VersionIDHeader       = "X-Version-Id"
+	ParentVersionIDHeader = "X-Parent-Version-Id"
+	SnapshotRequestHeader = "X-Snapshot-Request"
 )
 
 // MaxHistorySegmentSize is the maximum size for history segments (100MB)
@@ -84,6 +87,7 @@ func (s *Server) setupRouter() chi.Router {
 	// API routes (v1)
 	r.Route("/v1/client", func(r chi.Router) {
 		r.Get("/get-child-version/{parent_version_id}", s.handleGetChildVersion)
+		r.Get("/get-versions-batch/{after_version_id}", s.handleGetVersionsBatch)
 		r.Post("/add-version/{parent_version_id}", s.handleAddVersion)
 		r.Post("/add-snapshot/{version_id}", s.handleAddSnapshot)
 		r.Get("/snapshot", s.handleGetSnapshot)
@@ -177,6 +181,70 @@ func (s *Server) handleGetChildVersion(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleGetVersionsBatch handles GET /v1/client/get-versions-batch/{after_version_id}
+func (s *Server) handleGetVersionsBatch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	// Extract client ID
+	clientID, err := s.getClientID(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Extract after_version_id from URL
+	afterVersionIDStr := chi.URLParam(r, "after_version_id")
+	afterVersionID, err := uuid.Parse(afterVersionIDStr)
+	if err != nil {
+		http.Error(w, "invalid after_version_id", http.StatusBadRequest)
+		return
+	}
+
+	// Get limit from query param (default 100, max 1000)
+	limit := 100
+	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
+		if parsedLimit, err := strconv.Atoi(limitStr); err == nil {
+			limit = parsedLimit
+			if limit > 1000 {
+				limit = 1000
+			}
+			if limit < 1 {
+				limit = 1
+			}
+		}
+	}
+
+	// Get versions using the batch method
+	versions, err := s.coreServer.GetVersionsBatch(ctx, clientID, core.VersionID(afterVersionID), limit)
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+
+	// Convert to JSON response format
+	type versionResponse struct {
+		VersionID       string `json:"version_id"`
+		ParentVersionID string `json:"parent_version_id"`
+		HistorySegment  []byte `json:"history_segment"`
+	}
+
+	var response []versionResponse
+	for _, v := range versions {
+		response = append(response, versionResponse{
+			VersionID:       v.VersionID.String(),
+			ParentVersionID: v.ParentVersionID.String(),
+			HistorySegment:  v.HistorySegment,
+		})
+	}
+
+	// Return JSON response
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		slog.Error("error encoding response", "error", err)
+	}
+}
+
 // handleAddVersion handles POST /v1/client/add-version/{parent_version_id}
 func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -219,7 +287,7 @@ func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
 		result, urgency, err := s.coreServer.AddVersion(ctx, clientID, core.VersionID(parentVersionID), body)
 
 		// Handle auto-create client
-		if err == core.ErrNoSuchClient && s.config.CreateClients {
+		if errors.Is(err, core.ErrNoSuchClient) && s.config.CreateClients {
 			// Create client and retry
 			if err := s.createClient(ctx, clientID); err != nil {
 				s.handleError(w, err)
@@ -244,6 +312,7 @@ func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set(SnapshotRequestHeader, "urgency=low")
 			case core.SnapshotHigh:
 				w.Header().Set(SnapshotRequestHeader, "urgency=high")
+			case core.SnapshotNone:
 			}
 
 			w.WriteHeader(http.StatusOK)
@@ -343,10 +412,10 @@ func (s *Server) createClient(ctx context.Context, clientID core.ClientID) error
 func (s *Server) handleError(w http.ResponseWriter, err error) {
 	slog.Error("handler error", "error", err)
 
-	switch err {
-	case core.ErrNoSuchClient:
+	switch {
+	case errors.Is(err, core.ErrNoSuchClient):
 		http.Error(w, "client not found", http.StatusNotFound)
-	case core.ErrVersionMismatch:
+	case errors.Is(err, core.ErrVersionMismatch):
 		http.Error(w, "version conflict", http.StatusConflict)
 	default:
 		http.Error(w, "internal server error", http.StatusInternalServerError)
