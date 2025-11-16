@@ -138,7 +138,7 @@ func main() {
 		v := allVersions[i]
 		timestamp := v.VersionID.Time()
 		fmt.Printf("  %d. Version %s\n", i+1, v.VersionID)
-		fmt.Printf("     Created: %s\n", timestamp.Format("15:04:05.000"))
+		fmt.Printf("     Created: %s\n", time.Unix(0, int64(timestamp)*100).Format("15:04:05.000"))
 	}
 
 	fmt.Println("\n  Benefits of UUIDv7 ordering:")

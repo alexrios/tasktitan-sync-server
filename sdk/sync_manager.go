@@ -77,9 +77,9 @@ func (sm *SyncManager) PullChanges(ctx context.Context) (*SyncResult, error) {
 
 	// Use batch API for efficient retrieval
 	for {
-		versions, err := sm.retryOperation(ctx, func(ctx context.Context) ([]*Version, error) {
+		versions, err := retryOperation(ctx, sm.retryConfig, func(ctx context.Context) ([]*Version, error) {
 			return sm.client.GetVersionsBatch(ctx, result.LatestVersion, 100)
-		})
+		}, sm.calculateBackoff)
 		if err != nil {
 			return nil, fmt.Errorf("fetching versions: %w", err)
 		}
@@ -179,9 +179,9 @@ func (sm *SyncManager) PushSnapshot(ctx context.Context, snapshotData []byte) er
 
 // PullSnapshot retrieves the latest snapshot from the server
 func (sm *SyncManager) PullSnapshot(ctx context.Context) (*Snapshot, error) {
-	snapshot, err := sm.retryOperation(ctx, func(ctx context.Context) (*Snapshot, error) {
+	snapshot, err := retryOperation(ctx, sm.retryConfig, func(ctx context.Context) (*Snapshot, error) {
 		return sm.client.GetSnapshot(ctx)
-	})
+	}, sm.calculateBackoff)
 	if err != nil {
 		return nil, fmt.Errorf("pulling snapshot: %w", err)
 	}
@@ -215,19 +215,19 @@ func (sm *SyncManager) FullSync(ctx context.Context) (*SyncResult, error) {
 }
 
 // retryOperation performs an operation with retry logic
-func (sm *SyncManager) retryOperation[T any](ctx context.Context, op func(context.Context) (T, error)) (T, error) {
+func retryOperation[T any](ctx context.Context, config RetryConfig, op func(context.Context) (T, error), calculateBackoff func(int) time.Duration) (T, error) {
 	var zero T
 	var lastErr error
 
-	for retry := 0; retry <= sm.retryConfig.MaxRetries; retry++ {
+	for retry := 0; retry <= config.MaxRetries; retry++ {
 		result, err := op(ctx)
 		if err == nil {
 			return result, nil
 		}
 
 		lastErr = err
-		if retry < sm.retryConfig.MaxRetries {
-			backoff := sm.calculateBackoff(retry)
+		if retry < config.MaxRetries {
+			backoff := calculateBackoff(retry)
 			select {
 			case <-ctx.Done():
 				return zero, ctx.Err()
@@ -237,7 +237,7 @@ func (sm *SyncManager) retryOperation[T any](ctx context.Context, op func(contex
 		}
 	}
 
-	return zero, fmt.Errorf("after %d retries: %w", sm.retryConfig.MaxRetries, lastErr)
+	return zero, fmt.Errorf("after %d retries: %w", config.MaxRetries, lastErr)
 }
 
 // retryOperationNoResult performs an operation with retry logic (no return value)

@@ -17,7 +17,7 @@ func main() {
 	ctx := context.Background()
 
 	// Simulate two clients working with the same data
-	fmt.Println("=== Simulating Multi-Client Conflict Resolution ===\n")
+	fmt.Println("=== Simulating Multi-Client Conflict Resolution ===")
 
 	// Client A
 	clientA_ID, _ := uuid.NewV7()
@@ -33,7 +33,7 @@ func main() {
 	fmt.Println("Step 1: Both clients sync to same starting point")
 	syncManagerA.FullSync(ctx)
 	syncManagerB.FullSync(ctx)
-	fmt.Println("✓ Both clients synchronized\n")
+	fmt.Println("✓ Both clients synchronized")
 
 	// Client A makes a change
 	fmt.Println("Step 2: Client A makes a change")
@@ -121,6 +121,6 @@ func main() {
 	for i, v := range allVersions {
 		timestamp := v.VersionID.Time()
 		fmt.Printf("  %d. Version %s (created: %s)\n",
-			i+1, v.VersionID, timestamp.Format(time.RFC3339))
+			i+1, v.VersionID, time.Unix(0, int64(timestamp)*100).Format(time.RFC3339))
 	}
 }

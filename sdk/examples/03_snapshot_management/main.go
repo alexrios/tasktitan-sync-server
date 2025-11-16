@@ -142,7 +142,7 @@ func main() {
 					},
 					Meta: Meta{
 						Version:   "1.0",
-						Timestamp: result.VersionID.Time().Unix(),
+						Timestamp: int64(result.VersionID.Time()) * 100 / 1e9,
 						TaskCount: 4,
 					},
 				}
