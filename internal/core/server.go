@@ -40,12 +40,7 @@ func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentV
 	if err != nil {
 		return nil, err
 	}
-	defer func(txn StorageTxn, ctx context.Context) {
-		err := txn.Rollback(ctx)
-		if err != nil {
-			slog.Error("error rolling back", "error", err)
-		}
-	}(txn, ctx)
+	defer txn.Rollback(ctx)
 
 	client, err := txn.GetClient(ctx)
 	if err != nil {

@@ -603,3 +603,20 @@ func TestNoCacheMiddleware(t *testing.T) {
 	assert.Equal(t, "no-cache", w.Header().Get("Pragma"))
 	assert.Equal(t, "0", w.Header().Get("Expires"))
 }
+
+// TestSecurityHeadersMiddleware tests security headers
+func TestSecurityHeadersMiddleware(t *testing.T) {
+	storage := core.NewInMemoryStorage()
+	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
+	server := New(DefaultConfig(), coreServer)
+
+	req := httptest.NewRequest("GET", "/", nil)
+	w := httptest.NewRecorder()
+
+	server.ServeHTTP(w, req)
+
+	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"))
+	assert.Equal(t, "default-src 'none'", w.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "no-referrer", w.Header().Get("Referrer-Policy"))
+}

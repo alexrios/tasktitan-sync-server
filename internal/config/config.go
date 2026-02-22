@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
@@ -14,6 +15,27 @@ type Config struct {
 	Server   ServerConfig
 	Storage  StorageConfig
 	Snapshot SnapshotConfig
+	Logging  LoggingConfig
+}
+
+// LoggingConfig holds logging configuration
+type LoggingConfig struct {
+	Format string // "text" or "json"
+	Level  string // "debug", "info", "warn", "error"
+}
+
+// SlogLevel converts the string level to slog.Level
+func (c *LoggingConfig) SlogLevel() slog.Level {
+	switch strings.ToLower(c.Level) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
 }
 
 // ServerConfig holds HTTP server configuration
@@ -25,6 +47,7 @@ type ServerConfig struct {
 	WriteTimeout   int
 	IdleTimeout    int
 	MaxHeaderBytes int
+	MaxBodySize    int64 // Maximum request body size in bytes
 }
 
 // StorageConfig holds storage configuration
@@ -80,6 +103,7 @@ func Load(cfgFile string) (*Config, error) {
 			WriteTimeout:   viper.GetInt("server.write_timeout"),
 			IdleTimeout:    viper.GetInt("server.idle_timeout"),
 			MaxHeaderBytes: viper.GetInt("server.max_header_bytes"),
+			MaxBodySize:    viper.GetInt64("server.max_body_size"),
 		},
 		Storage: StorageConfig{
 			Type:        viper.GetString("storage.type"),
@@ -89,6 +113,10 @@ func Load(cfgFile string) (*Config, error) {
 		Snapshot: SnapshotConfig{
 			Days:     viper.GetInt("snapshot.days"),
 			Versions: viper.GetInt("snapshot.versions"),
+		},
+		Logging: LoggingConfig{
+			Format: viper.GetString("logging.format"),
+			Level:  viper.GetString("logging.level"),
 		},
 	}
 
@@ -104,7 +132,8 @@ func setDefaults() {
 	viper.SetDefault("server.read_timeout", 10)
 	viper.SetDefault("server.write_timeout", 10)
 	viper.SetDefault("server.idle_timeout", 120)
-	viper.SetDefault("server.max_header_bytes", 1048576) // 1MB
+	viper.SetDefault("server.max_header_bytes", 1048576)  // 1MB
+	viper.SetDefault("server.max_body_size", 104857600) // 100MB
 
 	// Storage defaults
 	viper.SetDefault("storage.type", "sqlite")
@@ -114,6 +143,10 @@ func setDefaults() {
 	// Snapshot defaults
 	viper.SetDefault("snapshot.days", 14)
 	viper.SetDefault("snapshot.versions", 100)
+
+	// Logging defaults
+	viper.SetDefault("logging.format", "text")
+	viper.SetDefault("logging.level", "info")
 }
 
 // ParseClientIDs converts string UUIDs to uuid.UUID map

@@ -31,9 +31,6 @@ const (
 	SnapshotRequestHeader = "X-Snapshot-Request"
 )
 
-// MaxHistorySegmentSize is the maximum size for history segments (100MB)
-const MaxHistorySegmentSize = 100 * 1024 * 1024
-
 // Config holds server configuration
 type Config struct {
 	// CreateClients enables automatic client creation on first request
@@ -42,6 +39,9 @@ type Config struct {
 	// ClientIDAllowlist restricts access to specific client UUIDs
 	// If nil, all clients are allowed
 	ClientIDAllowlist map[uuid.UUID]bool
+
+	// MaxBodySize is the maximum request body size in bytes
+	MaxBodySize int64
 }
 
 // DefaultConfig returns the default server configuration
@@ -49,6 +49,7 @@ func DefaultConfig() Config {
 	return Config{
 		CreateClients:     true,
 		ClientIDAllowlist: nil,
+		MaxBodySize:       100 * 1024 * 1024, // 100MB
 	}
 }
 
@@ -80,6 +81,7 @@ func (s *Server) setupRouter() chi.Router {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(60 * time.Second))
 	r.Use(s.noCacheMiddleware)
+	r.Use(s.securityHeadersMiddleware)
 
 	// Health check endpoint
 	r.Get("/", s.handleIndex)
@@ -107,6 +109,17 @@ func (s *Server) noCacheMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// securityHeadersMiddleware adds standard security headers
+func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -270,7 +283,7 @@ func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Read body with size limit
-	limitedReader := http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize)
+	limitedReader := http.MaxBytesReader(w, r.Body, s.config.MaxBodySize)
 	body, err := io.ReadAll(limitedReader)
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
@@ -359,7 +372,7 @@ func (s *Server) handleAddSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Read body with size limit
-	limitedReader := http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize)
+	limitedReader := http.MaxBytesReader(w, r.Body, s.config.MaxBodySize)
 	body, err := io.ReadAll(limitedReader)
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
