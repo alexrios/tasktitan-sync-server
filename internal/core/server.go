@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -44,7 +43,7 @@ func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentV
 	defer func(txn StorageTxn, ctx context.Context) {
 		err := txn.Rollback(ctx)
 		if err != nil {
-			fmt.Println("error rolling back:", err)
+			slog.Error("error rolling back", "error", err)
 		}
 	}(txn, ctx)
 
@@ -159,6 +158,8 @@ func (s *Server) AddVersion(ctx context.Context, clientID ClientID, parentVersio
 	}
 
 	// Calculate snapshot urgency
+	// Note: client.Snapshot.VersionsSince reflects the pre-increment value (before
+	// this version was added), so add 1 to get the actual count after the commit.
 	var timeUrgency, versionUrgency SnapshotUrgency
 
 	if client.Snapshot == nil {
@@ -168,7 +169,7 @@ func (s *Server) AddVersion(ctx context.Context, clientID ClientID, parentVersio
 		days := int64(time.Since(client.Snapshot.Timestamp).Hours() / 24)
 		timeUrgency = SnapshotNone.ForDays(s.config, days)
 
-		versionUrgency = SnapshotNone.ForVersions(s.config, client.Snapshot.VersionsSince)
+		versionUrgency = SnapshotNone.ForVersions(s.config, client.Snapshot.VersionsSince+1)
 	}
 
 	urgency := timeUrgency.Max(versionUrgency)
@@ -228,7 +229,7 @@ func (s *Server) AddSnapshot(ctx context.Context, clientID ClientID, versionID V
 
 	// With UUIDv7, versions are naturally ordered by timestamp (higher UUID = newer)
 	// Check that snapshot version is not newer than latest version
-	if versionID.String() > client.LatestVersionID.String() {
+	if versionID.Compare(client.LatestVersionID) > 0 {
 		slog.Debug("rejecting snapshot: version is newer than latest version",
 			"version_id", versionID.String(),
 			"latest_version_id", client.LatestVersionID.String())
@@ -246,7 +247,7 @@ func (s *Server) AddSnapshot(ctx context.Context, clientID ClientID, versionID V
 	}
 
 	// Check that snapshot is not older than existing snapshot
-	if client.Snapshot != nil && versionID.String() < client.Snapshot.VersionID.String() {
+	if client.Snapshot != nil && versionID.Compare(client.Snapshot.VersionID) < 0 {
 		slog.Debug("rejecting snapshot: newer snapshot already exists",
 			"version_id", versionID.String(),
 			"snapshot_version_id", client.Snapshot.VersionID.String())

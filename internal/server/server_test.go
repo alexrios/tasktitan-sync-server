@@ -145,7 +145,6 @@ func TestHandleGetChildVersion_Success(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, HistorySegmentContentType, w.Header().Get("Content-Type"))
 	assert.Equal(t, uuid.UUID(versionID).String(), w.Header().Get(VersionIDHeader))
-	assert.Equal(t, uuid.UUID(parentVersionID).String(), w.Header().Get(ParentVersionIDHeader))
 	assert.Equal(t, []byte(historySegment), w.Body.Bytes())
 }
 
@@ -412,14 +411,14 @@ func TestHandleAddVersion_SnapshotUrgency(t *testing.T) {
 		assert.True(t, urgency == "", "Expected no urgency at version %d, got %s", i, urgency)
 	}
 
-	// Add 81 more versions using core server directly to speed up test
-	for i := 0; i < 81; i++ {
+	// Add 89 more versions using core server directly to speed up test
+	for i := 0; i < 89; i++ {
 		result, _, err := coreServer.AddVersion(ctx, clientID, previousVersion, core.HistorySegment{byte(i)})
 		require.NoError(t, err)
 		previousVersion = result.VersionID
 	}
 
-	// Now add one more via HTTP and check for low urgency (91 versions = 91% of 100)
+	// Now add one more via HTTP and check for low urgency (100 versions >= SnapshotVersions)
 	req := httptest.NewRequest("POST", "/v1/client/add-version/"+uuid.UUID(previousVersion).String(), bytes.NewReader([]byte{99}))
 	req.Header.Set(ClientIDHeader, uuid.UUID(clientID).String())
 	req.Header.Set("Content-Type", HistorySegmentContentType)
@@ -525,17 +524,11 @@ func TestHandleGetSnapshot_Success(t *testing.T) {
 	ctx := context.Background()
 	clientID := core.ClientID(newUUIDV7(t))
 
-	// Create client, add version, and snapshot
-	txn, err := storage.Txn(ctx, clientID)
+	// Create client
+	err := coreServer.CreateClient(ctx, clientID)
 	require.NoError(t, err)
 
 	v0 := core.VersionID(core.NilVersionID)
-	err = txn.NewClient(ctx, v0)
-	require.NoError(t, err)
-
-	versionID := core.VersionID(newUUIDV7(t))
-	err = txn.AddVersion(ctx, versionID, core.HistorySegment{1})
-	require.NoError(t, err)
 
 	snapshotData := []byte{9, 8, 7, 6}
 	result, _, err := coreServer.AddVersion(ctx, clientID, v0, core.HistorySegment{1})

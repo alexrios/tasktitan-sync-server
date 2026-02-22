@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -189,7 +190,7 @@ func (sm *SyncManager) PullSnapshot(ctx context.Context) (*Snapshot, error) {
 	if snapshot != nil {
 		sm.snapshotVersion = snapshot.VersionID
 		// If snapshot is newer than our last version, update it
-		if snapshot.VersionID.String() > sm.lastVersionID.String() {
+		if bytes.Compare(snapshot.VersionID[:], sm.lastVersionID[:]) > 0 {
 			sm.lastVersionID = snapshot.VersionID
 		}
 	}

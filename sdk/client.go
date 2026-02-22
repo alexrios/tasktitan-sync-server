@@ -74,11 +74,13 @@ func (c *Client) GetChildVersion(ctx context.Context, parentVersionID uuid.UUID)
 		}, nil
 
 	case http.StatusNotFound:
+		drainBody(resp)
 		return &VersionResult{
 			Status: VersionStatusNotFound,
 		}, nil
 
 	case http.StatusGone:
+		drainBody(resp)
 		return &VersionResult{
 			Status: VersionStatusGone,
 		}, nil
@@ -170,6 +172,7 @@ func (c *Client) AddVersion(ctx context.Context, parentVersionID uuid.UUID, hist
 
 	switch resp.StatusCode {
 	case http.StatusOK:
+		drainBody(resp)
 		versionID := resp.Header.Get("X-Version-Id")
 		vid, err := uuid.Parse(versionID)
 		if err != nil {
@@ -194,6 +197,7 @@ func (c *Client) AddVersion(ctx context.Context, parentVersionID uuid.UUID, hist
 		}, nil
 
 	case http.StatusConflict:
+		drainBody(resp)
 		expectedParentID := resp.Header.Get("X-Parent-Version-Id")
 		epid, err := uuid.Parse(expectedParentID)
 		if err != nil {
@@ -234,6 +238,7 @@ func (c *Client) AddSnapshot(ctx context.Context, versionID uuid.UUID, snapshotD
 		return fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
 	}
 
+	drainBody(resp)
 	return nil
 }
 
@@ -273,6 +278,7 @@ func (c *Client) GetSnapshot(ctx context.Context) (*Snapshot, error) {
 		}, nil
 
 	case http.StatusNotFound:
+		drainBody(resp)
 		return nil, nil // No snapshot available
 
 	default:
@@ -285,4 +291,9 @@ func (c *Client) GetSnapshot(ctx context.Context) (*Snapshot, error) {
 func (c *Client) setHeaders(req *http.Request) {
 	req.Header.Set("X-Client-Id", c.clientID.String())
 	req.Header.Set("User-Agent", "TaskTitan-SDK-Go/1.0")
+}
+
+// drainBody reads and discards the response body to enable HTTP connection reuse.
+func drainBody(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, resp.Body)
 }

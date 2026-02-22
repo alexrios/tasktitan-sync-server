@@ -17,8 +17,8 @@ import (
 
 // Storage implements core.Storage using SQLite
 type Storage struct {
-	dbPath string
-	mu     sync.Mutex // Serialize all transactions (SQLite requirement)
+	db *sql.DB
+	mu sync.Mutex // Serialize all transactions (SQLite requirement)
 }
 
 // New creates a new SQLite storage backend
@@ -31,15 +31,18 @@ func New(directory string) (*Storage, error) {
 
 	dbPath := filepath.Join(directory, "taskchampion-sync-server.sqlite3")
 
-	// Open connection to initialize schema
+	// Open database connection (reused across transactions)
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
-	defer db.Close()
+
+	// SQLite only supports one writer at a time, so limit to 1 connection
+	db.SetMaxOpenConns(1)
 
 	// Enable WAL mode for better concurrency
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		db.Close()
 		return nil, fmt.Errorf("failed to set WAL mode: %w", err)
 	}
 
@@ -63,11 +66,17 @@ func New(directory string) (*Storage, error) {
 
 	for _, query := range schema {
 		if _, err := db.Exec(query); err != nil {
+			db.Close()
 			return nil, fmt.Errorf("failed to create schema: %w", err)
 		}
 	}
 
-	return &Storage{dbPath: dbPath}, nil
+	return &Storage{db: db}, nil
+}
+
+// Close closes the underlying database connection
+func (s *Storage) Close() error {
+	return s.db.Close()
 }
 
 // Txn creates a new transaction for the given client with default isolation
@@ -81,18 +90,9 @@ func (s *Storage) TxnWithIsolation(ctx context.Context, clientID core.ClientID, 
 	// Lock to ensure only one transaction at a time (SQLite IMMEDIATE requirement)
 	s.mu.Lock()
 
-	// Open a new connection for this transaction
-	db, err := sql.Open("sqlite", s.dbPath)
+	// Get a connection from the shared sql.DB pool
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("failed to open database: %w", err)
-	}
-
-	// For SQLite, we need to manually execute BEGIN IMMEDIATE
-	// We can't use BeginTx because it doesn't support IMMEDIATE mode
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		db.Close()
 		s.mu.Unlock()
 		return nil, fmt.Errorf("failed to get connection: %w", err)
 	}
@@ -100,13 +100,11 @@ func (s *Storage) TxnWithIsolation(ctx context.Context, clientID core.ClientID, 
 	// Execute BEGIN IMMEDIATE to acquire write lock immediately
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		conn.Close()
-		db.Close()
 		s.mu.Unlock()
 		return nil, fmt.Errorf("failed to begin immediate transaction: %w", err)
 	}
 
 	return &Txn{
-		db:        db,
 		conn:      conn,
 		clientID:  clientID,
 		unlock:    s.mu.Unlock,
@@ -116,7 +114,6 @@ func (s *Storage) TxnWithIsolation(ctx context.Context, clientID core.ClientID, 
 
 // Txn represents a SQLite transaction
 type Txn struct {
-	db        *sql.DB
 	conn      *sql.Conn
 	clientID  core.ClientID
 	unlock    func()
@@ -192,7 +189,7 @@ func (t *Txn) GetClient(ctx context.Context) (*core.Client, error) {
 
 // NewClient creates a new client with the given latest version ID
 func (t *Txn) NewClient(ctx context.Context, latestVersionID core.VersionID) error {
-	query := `INSERT INTO clients (client_id, latest_version_id) VALUES (?, ?)`
+	query := `INSERT INTO clients (client_id, latest_version_id, versions_since_snapshot) VALUES (?, ?, 0)`
 
 	_, err := t.conn.ExecContext(ctx, query,
 		uuidToString(uuid.UUID(t.clientID)),
@@ -395,13 +392,13 @@ func (t *Txn) Commit(ctx context.Context) error {
 		return fmt.Errorf("transaction already committed")
 	}
 
-	defer t.cleanup()
-
 	if _, err := t.conn.ExecContext(ctx, "COMMIT"); err != nil {
+		t.cleanup()
 		return fmt.Errorf("error committing transaction: %w", err)
 	}
 
 	t.committed = true
+	t.cleanup()
 	return nil
 }
 
@@ -418,15 +415,11 @@ func (t *Txn) Rollback(ctx context.Context) error {
 	return nil
 }
 
-// cleanup closes the database connection and releases the mutex
+// cleanup returns the connection to the pool and releases the mutex
 func (t *Txn) cleanup() {
 	if t.conn != nil {
 		t.conn.Close()
 		t.conn = nil
-	}
-	if t.db != nil {
-		t.db.Close()
-		t.db = nil
 	}
 	if t.unlock != nil {
 		t.unlock()

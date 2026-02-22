@@ -176,7 +176,9 @@ func (s *Server) handleGetChildVersion(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", HistorySegmentContentType)
 		w.Header().Set(VersionIDHeader, result.VersionID.String())
 		w.WriteHeader(http.StatusOK)
-		w.Write(result.HistorySegment)
+		if _, err := w.Write(result.HistorySegment); err != nil {
+			slog.Error("error writing response", "error", err)
+		}
 	}
 }
 
@@ -267,31 +269,32 @@ func (s *Server) handleAddVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Read body using buffer pool (with size limit)
-	pool := GetBufferForSize(int(r.ContentLength))
-	buf := pool.Get()
-	defer pool.Put(buf)
-
-	// Use the pooled buffer to read the request body
+	// Read body with size limit
 	limitedReader := http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize)
-	*buf, err = io.ReadAll(limitedReader)
+	body, err := io.ReadAll(limitedReader)
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
-	body := *buf
 	if len(body) == 0 {
 		http.Error(w, "empty body", http.StatusBadRequest)
 		return
 	}
 
 	// Try to add version (with auto-create client if enabled)
+	const maxCreateRetries = 1
+	createRetries := 0
 	for {
 		result, urgency, err := s.coreServer.AddVersion(ctx, clientID, core.VersionID(parentVersionID), body)
 
 		// Handle auto-create client
 		if errors.Is(err, core.ErrNoSuchClient) && s.config.CreateClients {
+			if createRetries >= maxCreateRetries {
+				s.handleError(w, err)
+				return
+			}
+			createRetries++
 			// Create client and retry
 			if err := s.createClient(ctx, clientID); err != nil {
 				s.handleError(w, err)
@@ -355,20 +358,14 @@ func (s *Server) handleAddSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Read body using buffer pool (with size limit)
-	pool := GetBufferForSize(int(r.ContentLength))
-	buf := pool.Get()
-	defer pool.Put(buf)
-
-	// Use the pooled buffer to read the request body
+	// Read body with size limit
 	limitedReader := http.MaxBytesReader(w, r.Body, MaxHistorySegmentSize)
-	*buf, err = io.ReadAll(limitedReader)
+	body, err := io.ReadAll(limitedReader)
 	if err != nil {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
-	body := *buf
 	if len(body) == 0 {
 		http.Error(w, "empty body", http.StatusBadRequest)
 		return
@@ -411,7 +408,9 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", SnapshotContentType)
 	w.Header().Set(VersionIDHeader, versionID.String())
 	w.WriteHeader(http.StatusOK)
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		slog.Error("error writing response", "error", err)
+	}
 }
 
 // createClient creates a new client with NIL version

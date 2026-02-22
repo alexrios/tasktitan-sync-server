@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -118,8 +119,8 @@ func (t *inMemoryTxn) GetVersionsAfter(ctx context.Context, afterVersionID Versi
 			continue
 		}
 
-		// Only include versions after the given ID (using string comparison for UUIDv7 ordering)
-		if key.VersionID.String() > uuid.UUID(afterVersionID).String() {
+		// Only include versions after the given ID (using byte comparison for UUIDv7 ordering)
+		if VersionID(key.VersionID).Compare(afterVersionID) > 0 {
 			// Create a copy of the version
 			v := &Version{
 				VersionID:      version.VersionID,
@@ -130,15 +131,10 @@ func (t *inMemoryTxn) GetVersionsAfter(ctx context.Context, afterVersionID Versi
 		}
 	}
 
-	// Sort versions by VersionID (UUIDv7 natural ordering)
-	// We can use string comparison since UUIDv7 has lexical ordering that matches chronological order
-	for i := 0; i < len(versions)-1; i++ {
-		for j := i + 1; j < len(versions); j++ {
-			if uuid.UUID(versions[i].VersionID).String() > uuid.UUID(versions[j].VersionID).String() {
-				versions[i], versions[j] = versions[j], versions[i]
-			}
-		}
-	}
+	// Sort versions by VersionID (UUIDv7 natural byte ordering)
+	slices.SortFunc(versions, func(a, b *Version) int {
+		return a.VersionID.Compare(b.VersionID)
+	})
 
 	// Apply limit if specified
 	if limit > 0 && len(versions) > limit {

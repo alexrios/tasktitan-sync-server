@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/binary"
 	"time"
 
@@ -29,6 +30,15 @@ func (v VersionID) String() string {
 // IsNil returns true if this is the nil version ID
 func (v VersionID) IsNil() bool {
 	return uuid.UUID(v) == uuid.Nil
+}
+
+// Compare compares two VersionIDs using byte ordering.
+// Returns -1 if v < other, 0 if v == other, 1 if v > other.
+// UUIDv7 bytes are naturally ordered chronologically.
+func (v VersionID) Compare(other VersionID) int {
+	a := uuid.UUID(v)
+	b := uuid.UUID(other)
+	return bytes.Compare(a[:], b[:])
 }
 
 // GetTimestamp extracts the Unix timestamp from a UUIDv7.

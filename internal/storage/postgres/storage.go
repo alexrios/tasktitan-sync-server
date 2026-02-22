@@ -105,9 +105,7 @@ type Txn struct {
 	committed bool
 }
 
-// GetClient retrieves the client data
-func (t *Txn) GetClient(ctx context.Context) (*core.Client, error) {
-	query := `SELECT
+const getClientSQL = `SELECT
 				latest_version_id,
 				snapshot_timestamp,
 				versions_since_snapshot,
@@ -115,6 +113,10 @@ func (t *Txn) GetClient(ctx context.Context) (*core.Client, error) {
 			FROM clients
 			WHERE client_id = $1
 			LIMIT 1`
+
+// GetClient retrieves the client data
+func (t *Txn) GetClient(ctx context.Context) (*core.Client, error) {
+	query := getClientSQL
 
 	var latestVersionID uuid.UUID
 	var snapshotTimestamp *int64
@@ -151,9 +153,11 @@ func (t *Txn) GetClient(ctx context.Context) (*core.Client, error) {
 	return client, nil
 }
 
+const newClientSQL = `INSERT INTO clients (client_id, latest_version_id, versions_since_snapshot) VALUES ($1, $2, 0)`
+
 // NewClient creates a new client with the given latest version ID
 func (t *Txn) NewClient(ctx context.Context, latestVersionID core.VersionID) error {
-	query := `INSERT INTO clients (client_id, latest_version_id) VALUES ($1, $2)`
+	query := newClientSQL
 
 	_, err := t.tx.Exec(ctx, query,
 		uuid.UUID(t.clientID),
@@ -167,9 +171,11 @@ func (t *Txn) NewClient(ctx context.Context, latestVersionID core.VersionID) err
 	return nil
 }
 
+const GetVersionSQL = "SELECT version_id, history_segment FROM versions WHERE version_id = $1 AND client_id = $2"
+
 // GetVersion retrieves a version by its ID
 func (t *Txn) GetVersion(ctx context.Context, versionID core.VersionID) (*core.Version, error) {
-	query := "SELECT version_id, history_segment FROM versions WHERE version_id = $1 AND client_id = $2"
+	query := GetVersionSQL
 
 	var versionIDUUID uuid.UUID
 	var historySegment []byte
@@ -192,15 +198,17 @@ func (t *Txn) GetVersion(ctx context.Context, versionID core.VersionID) (*core.V
 	}, nil
 }
 
-// GetVersionsAfter retrieves versions after a given version ID, in chronological order
-func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionID, limit int) ([]*core.Version, error) {
-	query := `
+const getVersionsAfterSQL = `
 		SELECT version_id, history_segment
 		FROM versions
 		WHERE client_id = $1 AND version_id > $2
 		ORDER BY version_id ASC`
 
-	var args []interface{}
+// GetVersionsAfter retrieves versions after a given version ID, in chronological order
+func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionID, limit int) ([]*core.Version, error) {
+	query := getVersionsAfterSQL
+
+	var args []any
 	args = append(args, uuid.UUID(t.clientID), uuid.UUID(afterVersionID))
 
 	if limit > 0 {
@@ -236,12 +244,14 @@ func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionI
 	return versions, nil
 }
 
-// GetSnapshotData retrieves the snapshot data for a given version ID
-func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]byte, error) {
-	query := `SELECT snapshot
+const getSnapshotDataSQL = `SELECT snapshot
 		FROM clients
 		WHERE client_id = $1 AND snapshot_version_id = $2
 		LIMIT 1`
+
+// GetSnapshotData retrieves the snapshot data for a given version ID
+func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]byte, error) {
+	query := getSnapshotDataSQL
 
 	var snapshotData []byte
 
@@ -250,7 +260,7 @@ func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]
 		uuid.UUID(versionID),
 	).Scan(&snapshotData)
 
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -260,11 +270,18 @@ func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]
 	return snapshotData, nil
 }
 
+const addVersionInsertSQL = `INSERT INTO versions_hot (version_id, client_id, history_segment) VALUES ($1, $2, $3)`
+const addVersionUpdateSQL = `UPDATE clients
+		SET
+			latest_version_id = $1,
+			versions_since_snapshot = versions_since_snapshot + 1
+		WHERE client_id = $2`
+
 // AddVersion adds a new version to the chain
 // With UUIDv7, versions are naturally ordered, so parent checking is based on latest version
 func (t *Txn) AddVersion(ctx context.Context, versionID core.VersionID, historySegment core.HistorySegment) error {
 	// Insert the version into versions_hot table for fast writes
-	insertQuery := `INSERT INTO versions_hot (version_id, client_id, history_segment) VALUES ($1, $2, $3)`
+	insertQuery := addVersionInsertSQL
 
 	_, err := t.tx.Exec(ctx, insertQuery,
 		uuid.UUID(versionID),
@@ -276,11 +293,7 @@ func (t *Txn) AddVersion(ctx context.Context, versionID core.VersionID, historyS
 	}
 
 	// Update the client - set latest_version_id to the new version
-	updateQuery := `UPDATE clients
-		SET
-			latest_version_id = $1,
-			versions_since_snapshot = versions_since_snapshot + 1
-		WHERE client_id = $2`
+	updateQuery := addVersionUpdateSQL
 
 	_, err = t.tx.Exec(ctx, updateQuery,
 		uuid.UUID(versionID),
@@ -293,15 +306,17 @@ func (t *Txn) AddVersion(ctx context.Context, versionID core.VersionID, historyS
 	return nil
 }
 
-// SetSnapshot stores a snapshot
-func (t *Txn) SetSnapshot(ctx context.Context, snapshot core.Snapshot, data []byte) error {
-	query := `UPDATE clients
+const setSnapShotSQL = `UPDATE clients
 		SET
 			snapshot_version_id = $1,
 			versions_since_snapshot = $2,
 			snapshot_timestamp = $3,
 			snapshot = $4
 		WHERE client_id = $5`
+
+// SetSnapshot stores a snapshot
+func (t *Txn) SetSnapshot(ctx context.Context, snapshot core.Snapshot, data []byte) error {
+	query := setSnapShotSQL
 
 	_, err := t.tx.Exec(ctx, query,
 		uuid.UUID(snapshot.VersionID),
@@ -324,13 +339,13 @@ func (t *Txn) Commit(ctx context.Context) error {
 		return fmt.Errorf("transaction already committed")
 	}
 
-	defer t.cleanup()
-
 	if err := t.tx.Commit(ctx); err != nil {
+		t.cleanup()
 		return fmt.Errorf("error committing transaction: %w", err)
 	}
 
 	t.committed = true
+	t.cleanup()
 	return nil
 }
 
