@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -27,7 +26,7 @@ func setup(t *testing.T) (*InMemoryStorage, ClientID) {
 
 // addVersions adds a number of versions to the storage for testing
 func addVersions(t *testing.T, storage Storage, clientID ClientID, numVersions int, snapshotVersion *int, snapshotDaysAgo *int) []VersionID {
-	ctx := context.Background()
+	ctx := t.Context()
 	txn, err := storage.Txn(ctx, clientID)
 	require.NoError(t, err)
 	defer txn.Rollback(ctx)
@@ -38,7 +37,7 @@ func addVersions(t *testing.T, storage Storage, clientID ClientID, numVersions i
 	err = txn.NewClient(ctx, versionID)
 	require.NoError(t, err)
 
-	for vnum := 0; vnum < numVersions; vnum++ {
+	for vnum := range numVersions {
 		versionID = VersionID(newUUIDV7(t))
 		versions = append(versions, versionID)
 
@@ -105,7 +104,7 @@ func TestSnapshotUrgencyForVersions(t *testing.T) {
 // Test GetChildVersion with initial NIL version
 func TestGetChildVersionNotFoundInitialNil(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Create client with NIL version
 	txn, err := storage.Txn(ctx, clientID)
@@ -126,7 +125,7 @@ func TestGetChildVersionNotFoundInitialNil(t *testing.T) {
 // Test GetChildVersion with initial continuing (any parent is NOT_FOUND when client is empty)
 func TestGetChildVersionNotFoundInitialContinuing(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Create client with NIL version
 	txn, err := storage.Txn(ctx, clientID)
@@ -147,7 +146,7 @@ func TestGetChildVersionNotFoundInitialContinuing(t *testing.T) {
 // Test GetChildVersion when client is up to date
 func TestGetChildVersionNotFoundUpToDate(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	parentVersionID := VersionID(newUUIDV7(t))
 
@@ -172,7 +171,7 @@ func TestGetChildVersionNotFoundUpToDate(t *testing.T) {
 // Test GetChildVersion returns Gone for a random parent (not latest, not NIL)
 func TestGetChildVersionGone(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	v1 := VersionID(newUUIDV7(t))
 
@@ -198,7 +197,7 @@ func TestGetChildVersionGone(t *testing.T) {
 // Test GetChildVersion returns success when version exists
 func TestGetChildVersionSuccess(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	v1 := VersionID(newUUIDV7(t))
 	historySegment := HistorySegment{1, 2, 3}
@@ -226,7 +225,7 @@ func TestGetChildVersionSuccess(t *testing.T) {
 // Test AddVersion with no existing client returns error
 func TestAddVersionNoSuchClient(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	server := NewServer(DefaultServerConfig(), storage)
 
@@ -238,7 +237,7 @@ func TestAddVersionNoSuchClient(t *testing.T) {
 // Test AddVersion successfully adds first version
 func TestAddVersionFirstVersion(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Create client
 	txn, err := storage.Txn(ctx, clientID)
@@ -281,7 +280,7 @@ func TestAddVersionFirstVersion(t *testing.T) {
 // Test AddVersion rejects mismatched parent
 func TestAddVersionRejectsMismatchedParent(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	v1 := VersionID(newUUIDV7(t))
 
@@ -311,7 +310,7 @@ func TestAddVersionRejectsMismatchedParent(t *testing.T) {
 // Test AddVersion with snapshot urgency calculation
 func TestAddVersionSnapshotUrgency(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	config := DefaultServerConfig()
 
 	// Add versions with a recent snapshot
@@ -333,7 +332,7 @@ func TestAddVersionSnapshotUrgency(t *testing.T) {
 // Test AddSnapshot for recent version succeeds
 func TestAddSnapshotSuccess(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	versions := addVersions(t, storage, clientID, 3, nil, nil)
 
@@ -355,7 +354,7 @@ func TestAddSnapshotSuccess(t *testing.T) {
 // Test AddSnapshot rejects old version (beyond search window)
 func TestAddSnapshotRejectsOldVersion(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Add more versions than SnapshotSearchLen
 	versions := addVersions(t, storage, clientID, 10, nil, nil)
@@ -377,7 +376,7 @@ func TestAddSnapshotRejectsOldVersion(t *testing.T) {
 // Test AddSnapshot rejects duplicate snapshot
 func TestAddSnapshotRejectsDuplicate(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	snapshotAt := 2
 	versions := addVersions(t, storage, clientID, 3, &snapshotAt, nil)
@@ -400,7 +399,7 @@ func TestAddSnapshotRejectsDuplicate(t *testing.T) {
 // Test GetSnapshot with no snapshot returns nil
 func TestGetSnapshotNoSnapshot(t *testing.T) {
 	storage, clientID := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Create client with no snapshot
 	addVersions(t, storage, clientID, 1, nil, nil)
@@ -413,10 +412,105 @@ func TestGetSnapshotNoSnapshot(t *testing.T) {
 	assert.Nil(t, data)
 }
 
+// Test AddSnapshot rejects version newer than latest
+func TestAddSnapshotRejectsNewerThanLatest(t *testing.T) {
+	storage, clientID := setup(t)
+	ctx := t.Context()
+
+	versions := addVersions(t, storage, clientID, 3, nil, nil)
+
+	server := NewServer(DefaultServerConfig(), storage)
+
+	// Create a version ID that is newer than the latest
+	futureVersionID := VersionID(newUUIDV7(t))
+
+	err := server.AddSnapshot(ctx, clientID, futureVersionID, []byte{1, 2, 3})
+	require.NoError(t, err)
+
+	// Verify no snapshot was stored (silently rejected)
+	versionID, data, err := server.GetSnapshot(ctx, clientID)
+	require.NoError(t, err)
+	assert.Nil(t, versionID)
+	assert.Nil(t, data)
+	_ = versions
+}
+
+// Test AddSnapshot rejects non-existent version
+func TestAddSnapshotRejectsNonExistentVersion(t *testing.T) {
+	storage, clientID := setup(t)
+	ctx := t.Context()
+
+	versions := addVersions(t, storage, clientID, 3, nil, nil)
+
+	server := NewServer(DefaultServerConfig(), storage)
+
+	// Use a version ID that has an older timestamp (so it passes the "newer than latest" check)
+	// but doesn't actually exist in storage
+	oldTime := time.Now().Add(-1 * time.Second)
+	nonExistentVersionID := VersionID(CreateUUIDv7LowerBound(oldTime))
+
+	err := server.AddSnapshot(ctx, clientID, nonExistentVersionID, []byte{1, 2, 3})
+	require.NoError(t, err)
+
+	// Verify no snapshot was stored (silently rejected)
+	versionID, data, err := server.GetSnapshot(ctx, clientID)
+	require.NoError(t, err)
+	assert.Nil(t, versionID)
+	assert.Nil(t, data)
+	_ = versions
+}
+
+// Test AddSnapshot rejects snapshot older than existing snapshot
+func TestAddSnapshotRejectsOlderThanExisting(t *testing.T) {
+	storage, clientID := setup(t)
+	ctx := t.Context()
+
+	// Add versions with a snapshot at version 2 (the latest)
+	snapshotAt := 2
+	versions := addVersions(t, storage, clientID, 3, &snapshotAt, nil)
+
+	server := NewServer(DefaultServerConfig(), storage)
+
+	// Try to add a snapshot for version 0 (older than the existing snapshot at version 2)
+	err := server.AddSnapshot(ctx, clientID, versions[0], []byte{9, 9, 9})
+	require.NoError(t, err)
+
+	// Verify original snapshot is still there (older snapshot was rejected)
+	versionID, data, err := server.GetSnapshot(ctx, clientID)
+	require.NoError(t, err)
+	assert.NotNil(t, versionID)
+	assert.Equal(t, versions[snapshotAt], *versionID)
+	assert.Equal(t, []byte{byte(snapshotAt)}, data)
+}
+
+// Test AddSnapshot rejects snapshot with expired timestamp (older than SnapshotMaxAge)
+func TestAddSnapshotRejectsExpiredTimestamp(t *testing.T) {
+	storage, clientID := setup(t)
+	ctx := t.Context()
+
+	// Add 3 versions (latest will have a recent timestamp)
+	addVersions(t, storage, clientID, 3, nil, nil)
+
+	server := NewServer(DefaultServerConfig(), storage)
+
+	// Create a version ID with a timestamp older than SnapshotMaxAge (5 minutes)
+	oldTime := time.Now().Add(-10 * time.Minute)
+	expiredVersionID := VersionID(CreateUUIDv7LowerBound(oldTime))
+
+	err := server.AddSnapshot(ctx, clientID, expiredVersionID, []byte{1, 2, 3})
+	require.NoError(t, err)
+
+	// Verify no snapshot was stored (silently rejected due to expired timestamp)
+	versionID, data, err := server.GetSnapshot(ctx, clientID)
+	require.NoError(t, err)
+	assert.Nil(t, versionID)
+	assert.Nil(t, data)
+}
+
 // Test GetSnapshot with non-existent client
 func TestGetSnapshotNoSuchClient(t *testing.T) {
 	storage, _ := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	server := NewServer(DefaultServerConfig(), storage)
 

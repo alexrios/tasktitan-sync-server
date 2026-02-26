@@ -28,7 +28,7 @@ type Task struct {
 // Operation represents a change to the task list
 type Operation struct {
 	Type string `json:"type"` // "create", "update", "delete", "complete"
-	Task Task   `json:"task,omitempty"`
+	Task Task   `json:"task,omitzero"`
 }
 
 // TaskApp represents our application with local state
@@ -235,9 +235,10 @@ func main() {
 	ctx := context.Background()
 
 	fmt.Println("╔════════════════════════════════════════════════════════════════╗")
-	fmt.Println("║  Application-Level Conflict Resolution Example                ║")
-	fmt.Println("║  Demonstrates state merging and semantic conflict handling    ║")
-	fmt.Println("╚════════════════════════════════════════════════════════════════╝\n")
+	fmt.Println("║  Application-Level Conflict Resolution Example                 ║")
+	fmt.Println("║  Demonstrates state merging and semantic conflict handling     ║")
+	fmt.Println("╚════════════════════════════════════════════════════════════════╝")
+	fmt.Println()
 
 	// Create two clients with their own application state
 	clientA_ID := uuid.New()
@@ -255,7 +256,8 @@ func main() {
 	// ============================================================
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	fmt.Println("SCENARIO 1: Commutative Operations (both clients add tasks)")
-	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+	fmt.Println()
 
 	// Both clients start from same state
 	appA.Sync(ctx, nil)
@@ -282,7 +284,8 @@ func main() {
 	appA.Sync(ctx, nil)
 	appA.PrintState()
 
-	fmt.Println("✅ Result: Both tasks exist on both clients (commutative operations)\n")
+	fmt.Println("✅ Result: Both tasks exist on both clients (commutative operations)")
+	fmt.Println()
 	time.Sleep(500 * time.Millisecond)
 
 	// ============================================================
@@ -290,7 +293,8 @@ func main() {
 	// ============================================================
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	fmt.Println("SCENARIO 2: Update Conflict (both clients update same task)")
-	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+	fmt.Println()
 
 	// Get a common task ID
 	var commonTaskID string
@@ -318,7 +322,8 @@ func main() {
 	appA.Sync(ctx, nil)
 	appA.PrintState()
 
-	fmt.Println("✅ Result: Last-write-wins based on timestamp (Client B's update is newer)\n")
+	fmt.Println("✅ Result: Last-write-wins based on timestamp (Client B's update is newer)")
+	fmt.Println()
 	time.Sleep(500 * time.Millisecond)
 
 	// ============================================================
@@ -326,7 +331,8 @@ func main() {
 	// ============================================================
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	fmt.Println("SCENARIO 3: Delete vs Update Conflict")
-	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+	fmt.Println()
 
 	// Get another task ID
 	var taskToConflict string
@@ -364,7 +370,8 @@ func main() {
 	appA.Sync(ctx, nil)
 	appA.PrintState()
 
-	fmt.Println("✅ Result: Delete wins - update to deleted task is ignored\n")
+	fmt.Println("✅ Result: Delete wins - update to deleted task is ignored")
+	fmt.Println()
 	time.Sleep(500 * time.Millisecond)
 
 	// ============================================================
@@ -372,7 +379,8 @@ func main() {
 	// ============================================================
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	fmt.Println("SCENARIO 4: Complete Operation (idempotent)")
-	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+	fmt.Println()
 
 	// Get a remaining task
 	var taskToComplete string
@@ -390,18 +398,21 @@ func main() {
 	appB.Sync(ctx, nil)
 	appB.PrintState()
 
-	fmt.Println("✅ Result: Task marked complete on both clients\n")
+	fmt.Println("✅ Result: Task marked complete on both clients")
+	fmt.Println()
 
 	// ============================================================
 	// Final Summary
 	// ============================================================
 	fmt.Println("╔════════════════════════════════════════════════════════════════╗")
-	fmt.Println("║  SUMMARY: Key Conflict Resolution Patterns                    ║")
+	fmt.Println("║  SUMMARY: Key Conflict Resolution Patterns                     ║")
 	fmt.Println("╚════════════════════════════════════════════════════════════════╝")
 	fmt.Println("\n1. CREATE operations are commutative (order doesn't matter)")
 	fmt.Println("2. UPDATE conflicts use Last-Write-Wins based on timestamp")
 	fmt.Println("3. DELETE vs UPDATE: Delete wins (updates to deleted items ignored)")
 	fmt.Println("4. COMPLETE is idempotent (safe to apply multiple times)")
-	fmt.Println("\nThe sync protocol ensures operations arrive in chronological order,")
-	fmt.Println("but YOUR APPLICATION decides how to merge conflicting changes!\n")
+	fmt.Println()
+	fmt.Println("The sync protocol ensures operations arrive in chronological order,")
+	fmt.Println("but YOUR APPLICATION decides how to merge conflicting changes!")
+	fmt.Println()
 }

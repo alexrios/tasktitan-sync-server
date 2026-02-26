@@ -269,7 +269,7 @@ func (sm *SyncManager) retryOperationNoResult(ctx context.Context, op func(conte
 // calculateBackoff calculates the backoff duration for a retry attempt
 func (sm *SyncManager) calculateBackoff(retry int) time.Duration {
 	backoff := float64(sm.retryConfig.InitialBackoff)
-	for i := 0; i < retry; i++ {
+	for range retry {
 		backoff *= sm.retryConfig.BackoffFactor
 	}
 

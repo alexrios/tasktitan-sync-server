@@ -1,7 +1,6 @@
 package sdk
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -32,7 +31,7 @@ func TestGetChildVersion_Success(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	result, err := client.GetChildVersion(context.Background(), uuid.Nil)
+	result, err := client.GetChildVersion(t.Context(), uuid.Nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,7 +54,7 @@ func TestGetChildVersion_NotFound(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	result, err := client.GetChildVersion(context.Background(), uuid.Nil)
+	result, err := client.GetChildVersion(t.Context(), uuid.Nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -72,7 +71,7 @@ func TestGetChildVersion_Gone(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	result, err := client.GetChildVersion(context.Background(), uuid.Nil)
+	result, err := client.GetChildVersion(t.Context(), uuid.Nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -89,7 +88,7 @@ func TestGetChildVersion_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	_, err := client.GetChildVersion(context.Background(), uuid.Nil)
+	_, err := client.GetChildVersion(t.Context(), uuid.Nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -104,7 +103,7 @@ func TestGetChildVersion_InvalidVersionIDHeader(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	_, err := client.GetChildVersion(context.Background(), uuid.Nil)
+	_, err := client.GetChildVersion(t.Context(), uuid.Nil)
 	if err == nil {
 		t.Fatal("expected error for invalid version ID header")
 	}
@@ -138,7 +137,7 @@ func TestGetVersionsBatch_Success(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	versions, err := client.GetVersionsBatch(context.Background(), uuid.Nil, 50)
+	versions, err := client.GetVersionsBatch(t.Context(), uuid.Nil, 50)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -162,7 +161,7 @@ func TestGetVersionsBatch_Empty(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	versions, err := client.GetVersionsBatch(context.Background(), uuid.Nil, 100)
+	versions, err := client.GetVersionsBatch(t.Context(), uuid.Nil, 100)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -179,7 +178,7 @@ func TestGetVersionsBatch_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	_, err := client.GetVersionsBatch(context.Background(), uuid.Nil, 100)
+	_, err := client.GetVersionsBatch(t.Context(), uuid.Nil, 100)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -226,7 +225,7 @@ func TestAddVersion_Success(t *testing.T) {
 			defer srv.Close()
 
 			client := NewClient(srv.URL, uuid.New())
-			result, err := client.AddVersion(context.Background(), uuid.Nil, []byte("history-data"))
+			result, err := client.AddVersion(t.Context(), uuid.Nil, []byte("history-data"))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -254,7 +253,7 @@ func TestAddVersion_Conflict(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	result, err := client.AddVersion(context.Background(), uuid.Nil, []byte("data"))
+	result, err := client.AddVersion(t.Context(), uuid.Nil, []byte("data"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -274,7 +273,7 @@ func TestAddVersion_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	_, err := client.AddVersion(context.Background(), uuid.Nil, []byte("data"))
+	_, err := client.AddVersion(t.Context(), uuid.Nil, []byte("data"))
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -299,7 +298,7 @@ func TestAddSnapshot_Success(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	err := client.AddSnapshot(context.Background(), uuid.New(), []byte("snapshot-data"))
+	err := client.AddSnapshot(t.Context(), uuid.New(), []byte("snapshot-data"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -312,7 +311,7 @@ func TestAddSnapshot_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	err := client.AddSnapshot(context.Background(), uuid.New(), []byte("data"))
+	err := client.AddSnapshot(t.Context(), uuid.New(), []byte("data"))
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -335,7 +334,7 @@ func TestGetSnapshot_Success(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	snapshot, err := client.GetSnapshot(context.Background())
+	snapshot, err := client.GetSnapshot(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -358,7 +357,7 @@ func TestGetSnapshot_NotFound(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	snapshot, err := client.GetSnapshot(context.Background())
+	snapshot, err := client.GetSnapshot(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -375,7 +374,7 @@ func TestGetSnapshot_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	_, err := client.GetSnapshot(context.Background())
+	_, err := client.GetSnapshot(t.Context())
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -396,7 +395,7 @@ func TestWithHTTPClient(t *testing.T) {
 	customClient := &http.Client{Transport: customTransport}
 	client := NewClient(srv.URL, uuid.New()).WithHTTPClient(customClient)
 
-	client.GetChildVersion(context.Background(), uuid.Nil)
+	client.GetChildVersion(t.Context(), uuid.Nil)
 
 	if !called {
 		t.Error("custom HTTP client transport was not used")
@@ -418,7 +417,7 @@ func TestSetHeaders(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, clientID)
-	client.GetChildVersion(context.Background(), uuid.Nil)
+	client.GetChildVersion(t.Context(), uuid.Nil)
 }
 
 func TestGetChildVersion_URLPath(t *testing.T) {
@@ -434,7 +433,7 @@ func TestGetChildVersion_URLPath(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, uuid.New())
-	client.GetChildVersion(context.Background(), parentID)
+	client.GetChildVersion(t.Context(), parentID)
 }
 
 // roundTripFunc allows using a function as an http.RoundTripper

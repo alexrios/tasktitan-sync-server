@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -138,32 +137,6 @@ func TestAddVersionAndGetVersion(t *testing.T) {
 	require.NotNil(t, version)
 	assert.Equal(t, versionID, version.VersionID)
 	assert.Equal(t, historySegment, version.HistorySegment)
-}
-
-// TestAddVersionMismatch tests that version mismatch is detected
-func TestAddVersionMismatch(t *testing.T) {
-	tmpDir := t.TempDir()
-	storage, err := New(tmpDir)
-	require.NoError(t, err)
-
-	ctx := t.Context()
-	clientID := core.ClientID(newUUIDV7(t))
-
-	txn, err := storage.Txn(ctx, clientID)
-	require.NoError(t, err)
-	defer txn.Rollback(ctx)
-
-	v1 := core.VersionID(newUUIDV7(t))
-	err = txn.NewClient(ctx, v1)
-	require.NoError(t, err)
-
-	v2 := core.VersionID(newUUIDV7(t))
-	err = txn.AddVersion(ctx, v2, []byte{1})
-	require.NoError(t, err)
-
-	// Note: The old parent checking logic is now handled at the core.Server level
-	// The storage layer will no longer return ErrVersionMismatch on its own
-	// because it doesn't validate parent_version_id anymore
 }
 
 // TestSnapshotData tests snapshot data storage and retrieval
@@ -304,27 +277,10 @@ func TestWALMode(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, storage)
 
-	// Check that WAL files can be created
-	walFile := filepath.Join(tmpDir, "taskchampion-sync-server.sqlite3-wal")
-
-	// Create a client to generate some activity
-	ctx := t.Context()
-	clientID := core.ClientID(newUUIDV7(t))
-
-	txn, err := storage.Txn(ctx, clientID)
+	var journalMode string
+	err = storage.db.QueryRow("PRAGMA journal_mode").Scan(&journalMode)
 	require.NoError(t, err)
-
-	err = txn.NewClient(ctx, core.VersionID(newUUIDV7(t)))
-	require.NoError(t, err)
-
-	err = txn.Commit(ctx)
-	require.NoError(t, err)
-
-	// WAL file should exist or have existed
-	// Note: It might not exist if checkpointed, but the test proves WAL mode works
-	if _, err := os.Stat(walFile); err == nil {
-		t.Logf("WAL file exists: %s", walFile)
-	}
+	assert.Equal(t, "wal", journalMode)
 }
 
 // Helper function to generate UUID v7 for tests

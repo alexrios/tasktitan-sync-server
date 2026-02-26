@@ -49,7 +49,7 @@ func TestVersionID_GetTimestamp(t *testing.T) {
 		var vids []VersionID
 		var timestamps []time.Time
 
-		for i := 0; i < 5; i++ {
+		for range 5 {
 			uuidv7, err := uuid.NewV7()
 			require.NoError(t, err)
 
@@ -143,13 +143,39 @@ func TestCreateUUIDv7LowerBound(t *testing.T) {
 	})
 }
 
+func TestVersionIDCompare(t *testing.T) {
+	earlier := VersionID(CreateUUIDv7LowerBound(time.Unix(1736938800, 0)))
+	later := VersionID(CreateUUIDv7LowerBound(time.Unix(1736938860, 0)))
+
+	tests := []struct {
+		name string
+		a    VersionID
+		b    VersionID
+		want int
+	}{
+		{"equal", earlier, earlier, 0},
+		{"less than", earlier, later, -1},
+		{"greater than", later, earlier, 1},
+		{"nil vs non-nil", VersionID(uuid.Nil), earlier, -1},
+		{"non-nil vs nil", earlier, VersionID(uuid.Nil), 1},
+		{"both nil", VersionID(uuid.Nil), VersionID(uuid.Nil), 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.a.Compare(tt.b)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestUUIDv7Ordering(t *testing.T) {
 	t.Run("UUIDv7s maintain chronological order", func(t *testing.T) {
 		var uuids []uuid.UUID
 		var vids []VersionID
 
 		// Create several UUIDv7s with small delays
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			u, err := uuid.NewV7()
 			require.NoError(t, err)
 
@@ -179,7 +205,7 @@ func TestUUIDv7Ordering(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 
 		var middleUUIDs []uuid.UUID
-		for i := 0; i < 5; i++ {
+		for range 5 {
 			u, err := uuid.NewV7()
 			require.NoError(t, err)
 			middleUUIDs = append(middleUUIDs, u)

@@ -87,8 +87,7 @@ func Load(cfgFile string) (*Config, error) {
 
 	// Read config file (optional, won't error if not found)
 	if err := viper.ReadInConfig(); err != nil {
-		var configFileNotFoundError viper.ConfigFileNotFoundError
-		if !errors.As(err, &configFileNotFoundError) {
+		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
 			return nil, fmt.Errorf("error reading config file: %w", err)
 		}
 	}

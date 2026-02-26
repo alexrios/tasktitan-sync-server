@@ -24,7 +24,7 @@ func TestPullChanges_NoNewVersions(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	result, err := sm.PullChanges(context.Background())
+	result, err := sm.PullChanges(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestPullChanges_MultiplePages(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	result, err := sm.PullChanges(context.Background())
+	result, err := sm.PullChanges(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestPullChanges_ErrorPropagation(t *testing.T) {
 		BackoffFactor:  1,
 	})
 
-	_, err := sm.PullChanges(context.Background())
+	_, err := sm.PullChanges(t.Context())
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -125,7 +125,7 @@ func TestPushVersion_Success(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	result, err := sm.PushVersion(context.Background(), []byte("history"))
+	result, err := sm.PushVersion(t.Context(), []byte("history"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestPushVersion_ConflictThenSuccess(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	result, err := sm.PushVersion(context.Background(), []byte("history"))
+	result, err := sm.PushVersion(t.Context(), []byte("history"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestPushVersion_ContextCancellation(t *testing.T) {
 		BackoffFactor:  2.0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 
 	_, err := sm.PushVersion(ctx, []byte("history"))
@@ -237,7 +237,7 @@ func TestPushSnapshot_Success(t *testing.T) {
 	sm := NewSyncManager(client)
 	sm.SetLastVersion(versionID)
 
-	err := sm.PushSnapshot(context.Background(), []byte("snapshot-data"))
+	err := sm.PushSnapshot(t.Context(), []byte("snapshot-data"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestPushSnapshot_NoVersion(t *testing.T) {
 	client := NewClient("http://unused", uuid.New())
 	sm := NewSyncManager(client)
 
-	err := sm.PushSnapshot(context.Background(), []byte("data"))
+	err := sm.PushSnapshot(t.Context(), []byte("data"))
 	if err == nil {
 		t.Fatal("expected error for no version to snapshot")
 	}
@@ -268,7 +268,7 @@ func TestPullSnapshot_Success(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	snapshot, err := sm.PullSnapshot(context.Background())
+	snapshot, err := sm.PullSnapshot(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestPullSnapshot_NoSnapshot(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	snapshot, err := sm.PullSnapshot(context.Background())
+	snapshot, err := sm.PullSnapshot(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -343,7 +343,7 @@ func TestFullSync_SnapshotThenPull(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	result, err := sm.FullSync(context.Background())
+	result, err := sm.FullSync(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -380,7 +380,7 @@ func TestFullSync_NoSnapshot(t *testing.T) {
 	client := NewClient(srv.URL, uuid.New())
 	sm := NewSyncManager(client)
 
-	result, err := sm.FullSync(context.Background())
+	result, err := sm.FullSync(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -93,7 +92,7 @@ func TestHandleGetChildVersion_NotFound(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client
@@ -119,7 +118,7 @@ func TestHandleGetChildVersion_Success(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add version
@@ -154,7 +153,7 @@ func TestHandleGetChildVersion_Gone(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add a version
@@ -232,7 +231,7 @@ func TestHandleAddVersion_Success(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client
@@ -278,7 +277,7 @@ func TestHandleAddVersion_AutoCreateClient(t *testing.T) {
 	config.CreateClients = true
 	server := New(config, coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Don't create client - let server auto-create
@@ -333,7 +332,7 @@ func TestHandleAddVersion_Conflict(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add a version
@@ -374,7 +373,7 @@ func TestHandleAddVersion_SnapshotUrgency(t *testing.T) {
 	coreServer := core.NewServer(config, storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client first
@@ -391,7 +390,7 @@ func TestHandleAddVersion_SnapshotUrgency(t *testing.T) {
 
 	// Now add 10 versions and check urgency isn't triggered yet (< 90% of 100)
 	previousVersion := v1ID.VersionID
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		req := httptest.NewRequest("POST", "/v1/client/add-version/"+uuid.UUID(previousVersion).String(), bytes.NewReader([]byte{byte(i)}))
 		req.Header.Set(ClientIDHeader, uuid.UUID(clientID).String())
 		req.Header.Set("Content-Type", HistorySegmentContentType)
@@ -412,7 +411,7 @@ func TestHandleAddVersion_SnapshotUrgency(t *testing.T) {
 	}
 
 	// Add 89 more versions using core server directly to speed up test
-	for i := 0; i < 89; i++ {
+	for i := range 89 {
 		result, _, err := coreServer.AddVersion(ctx, clientID, previousVersion, core.HistorySegment{byte(i)})
 		require.NoError(t, err)
 		previousVersion = result.VersionID
@@ -453,7 +452,7 @@ func TestHandleAddSnapshot_Success(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client and add version
@@ -496,7 +495,7 @@ func TestHandleGetSnapshot_NotFound(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client without snapshot
@@ -521,7 +520,7 @@ func TestHandleGetSnapshot_Success(t *testing.T) {
 	coreServer := core.NewServer(core.DefaultServerConfig(), storage)
 	server := New(DefaultConfig(), coreServer)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	// Create client

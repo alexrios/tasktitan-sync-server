@@ -11,7 +11,7 @@ import (
 )
 
 func TestGetVersionsBatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("retrieve multiple versions in batch", func(t *testing.T) {
 		storage, clientID := setup(t)
@@ -25,7 +25,7 @@ func TestGetVersionsBatch(t *testing.T) {
 		var versionIDs []VersionID
 		parentID := VersionID(uuid.Nil)
 
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			result, _, err := server.AddVersion(ctx, clientID, parentID, []byte{byte(i)})
 			require.NoError(t, err)
 			require.Equal(t, AddVersionOk, result.Status)
@@ -34,7 +34,7 @@ func TestGetVersionsBatch(t *testing.T) {
 			parentID = result.VersionID
 
 			// Small delay to ensure UUIDv7 ordering
-			time.Sleep(2 * time.Millisecond)
+			time.Sleep(1 * time.Millisecond)
 		}
 
 		// Test retrieving all versions after nil
@@ -44,7 +44,7 @@ func TestGetVersionsBatch(t *testing.T) {
 
 		// Verify chronological order
 		for i := 0; i < len(versions)-1; i++ {
-			assert.True(t, uuid.UUID(versions[i].VersionID).String() < uuid.UUID(versions[i+1].VersionID).String(),
+			assert.Equal(t, -1, versions[i].VersionID.Compare(versions[i+1].VersionID),
 				"versions should be in chronological order")
 		}
 
@@ -64,11 +64,11 @@ func TestGetVersionsBatch(t *testing.T) {
 
 		// Add 10 versions
 		parentID := VersionID(uuid.Nil)
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			result, _, err := server.AddVersion(ctx, clientID, parentID, []byte{byte(i)})
 			require.NoError(t, err)
 			parentID = result.VersionID
-			time.Sleep(2 * time.Millisecond)
+			time.Sleep(1 * time.Millisecond)
 		}
 
 		// Test with limit of 5
@@ -94,12 +94,12 @@ func TestGetVersionsBatch(t *testing.T) {
 		var versionIDs []VersionID
 		parentID := VersionID(uuid.Nil)
 
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			result, _, err := server.AddVersion(ctx, clientID, parentID, []byte{byte(i)})
 			require.NoError(t, err)
 			versionIDs = append(versionIDs, result.VersionID)
 			parentID = result.VersionID
-			time.Sleep(2 * time.Millisecond)
+			time.Sleep(1 * time.Millisecond)
 		}
 
 		// Get versions after the 5th version
@@ -153,12 +153,12 @@ func TestGetVersionsBatch(t *testing.T) {
 		var versionIDs []VersionID
 		parentID := VersionID(uuid.Nil)
 
-		for i := 0; i < 15; i++ {
+		for i := range 15 {
 			result, _, err := server.AddVersion(ctx, clientID, parentID, []byte{byte(i)})
 			require.NoError(t, err)
 			versionIDs = append(versionIDs, result.VersionID)
 			parentID = result.VersionID
-			time.Sleep(2 * time.Millisecond)
+			time.Sleep(1 * time.Millisecond)
 		}
 
 		// First page
@@ -185,9 +185,9 @@ func TestGetVersionsBatch(t *testing.T) {
 	})
 }
 
-// TestGetVersionsAfterStorageImplementations tests all storage implementations
-func TestGetVersionsAfterStorageImplementations(t *testing.T) {
-	ctx := context.Background()
+// TestGetVersionsAfterInMemory tests the in-memory storage implementation
+func TestGetVersionsAfterInMemory(t *testing.T) {
+	ctx := t.Context()
 
 	// Test with in-memory storage
 	t.Run("InMemory", func(t *testing.T) {
@@ -212,14 +212,14 @@ func testGetVersionsAfterImplementation(t *testing.T, ctx context.Context, stora
 
 	// Add versions
 	var versionIDs []VersionID
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		versionID := VersionID(newUUIDV7(t))
 		versionIDs = append(versionIDs, versionID)
 
 		err = txn.AddVersion(ctx, versionID, []byte{byte(i)})
 		require.NoError(t, err)
 
-		time.Sleep(2 * time.Millisecond) // Ensure different timestamps
+		time.Sleep(1 * time.Millisecond) // Ensure different timestamps
 	}
 
 	// Test GetVersionsAfter
@@ -243,7 +243,7 @@ func testGetVersionsAfterImplementation(t *testing.T, ctx context.Context, stora
 
 // Benchmark batch retrieval vs sequential retrieval
 func BenchmarkGetVersionsBatch(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	storage := NewInMemoryStorage()
 	server := NewServer(DefaultServerConfig(), storage)
 
@@ -259,7 +259,7 @@ func BenchmarkGetVersionsBatch(b *testing.B) {
 	parentID := VersionID(uuid.Nil)
 	var versionIDs []VersionID
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		result, _, _ := server.AddVersion(ctx, clientID, parentID, []byte{byte(i)})
 		versionIDs = append(versionIDs, result.VersionID)
 		parentID = result.VersionID
@@ -268,7 +268,7 @@ func BenchmarkGetVersionsBatch(b *testing.B) {
 	b.ResetTimer()
 
 	b.Run("Batch", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			versions, err := server.GetVersionsBatch(ctx, clientID, VersionID(uuid.Nil), 100)
 			if err != nil {
 				b.Fatal(err)
@@ -280,11 +280,11 @@ func BenchmarkGetVersionsBatch(b *testing.B) {
 	})
 
 	b.Run("Sequential", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			var versions []*Version
 			parentID := VersionID(uuid.Nil)
 
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				result, err := server.GetChildVersion(ctx, clientID, parentID)
 				if err != nil {
 					b.Fatal(err)

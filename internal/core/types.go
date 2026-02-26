@@ -198,10 +198,7 @@ func (u SnapshotUrgency) ForVersions(config ServerConfig, versions uint32) Snaps
 
 // Max returns the higher urgency of the two
 func (u SnapshotUrgency) Max(other SnapshotUrgency) SnapshotUrgency {
-	if u > other {
-		return u
-	}
-	return other
+	return max(u, other)
 }
 
 // ServerConfig holds server configuration

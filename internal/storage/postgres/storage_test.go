@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -24,7 +23,7 @@ func TestGetClientEmpty(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
@@ -41,7 +40,7 @@ func TestClientStorage(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
@@ -102,7 +101,7 @@ func TestGetVersionsAfterEmpty(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
@@ -119,7 +118,7 @@ func TestAddVersionAndGetVersion(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
@@ -152,7 +151,7 @@ func TestGetVersionsAfter(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
@@ -185,7 +184,7 @@ func TestSnapshotData(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 
 	txn, err := storage.Txn(ctx, clientID)
@@ -250,7 +249,7 @@ func TestTransactionCommit(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 	versionID := core.VersionID(newUUIDV7(t))
 
@@ -284,7 +283,7 @@ func TestTransactionRollback(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientID := core.ClientID(newUUIDV7(t))
 	versionID := core.VersionID(newUUIDV7(t))
 
@@ -317,7 +316,7 @@ func TestConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	storage := newTestDB(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	client1 := core.ClientID(newUUIDV7(t))
 	client2 := core.ClientID(newUUIDV7(t))
 
