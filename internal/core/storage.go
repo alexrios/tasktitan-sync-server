@@ -24,6 +24,12 @@ type Storage interface {
 	TxnWithIsolation(ctx context.Context, clientID ClientID, level IsolationLevel) (StorageTxn, error)
 }
 
+// HealthChecker is an optional interface that storage backends can implement
+// to support health check probes.
+type HealthChecker interface {
+	Ping(ctx context.Context) error
+}
+
 // StorageTxn defines the interface for a storage transaction
 // All operations are performed within the context of a single client
 type StorageTxn interface {

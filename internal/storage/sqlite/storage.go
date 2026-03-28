@@ -79,6 +79,11 @@ func (s *Storage) Close() error {
 	return s.db.Close()
 }
 
+// Ping checks database connectivity.
+func (s *Storage) Ping(ctx context.Context) error {
+	return s.db.PingContext(ctx)
+}
+
 // Txn creates a new transaction for the given client with default isolation
 func (s *Storage) Txn(ctx context.Context, clientID core.ClientID) (core.StorageTxn, error) {
 	return s.TxnWithIsolation(ctx, clientID, core.Serializable)
@@ -290,30 +295,20 @@ func (t *Txn) GetVersionsAfter(ctx context.Context, afterVersionID core.VersionI
 
 // GetSnapshotData retrieves the snapshot data for a given version ID
 func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]byte, error) {
-	var snapshotVersionIDStr string
 	var snapshotData []byte
 
-	query := `SELECT snapshot, snapshot_version_id FROM clients WHERE client_id = ?`
+	query := `SELECT snapshot FROM clients WHERE client_id = ? AND snapshot_version_id = ?`
 
 	err := t.conn.QueryRowContext(ctx, query,
 		uuidToString(uuid.UUID(t.clientID)),
-	).Scan(&snapshotData, &snapshotVersionIDStr)
+		uuidToString(uuid.UUID(versionID)),
+	).Scan(&snapshotData)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("error getting snapshot: %w", err)
-	}
-
-	// Verify the version ID matches
-	snapshotVersionID, err := stringToUUID(snapshotVersionIDStr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid snapshot_version_id: %w", err)
-	}
-
-	if core.VersionID(snapshotVersionID) != versionID {
-		return nil, fmt.Errorf("unexpected snapshot_version_id")
 	}
 
 	return snapshotData, nil

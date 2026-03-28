@@ -87,7 +87,7 @@ func (c *Client) GetChildVersion(ctx context.Context, parentVersionID uuid.UUID)
 
 	default:
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
+		return nil, newAPIError(resp.StatusCode, string(body))
 	}
 }
 
@@ -122,7 +122,7 @@ func (c *Client) GetVersionsBatch(ctx context.Context, afterVersionID uuid.UUID,
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
+		return nil, newAPIError(resp.StatusCode, string(body))
 	}
 
 	// Parse JSON response
@@ -211,7 +211,7 @@ func (c *Client) AddVersion(ctx context.Context, parentVersionID uuid.UUID, hist
 
 	default:
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
+		return nil, newAPIError(resp.StatusCode, string(body))
 	}
 }
 
@@ -235,7 +235,7 @@ func (c *Client) AddSnapshot(ctx context.Context, versionID uuid.UUID, snapshotD
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
+		return newAPIError(resp.StatusCode, string(body))
 	}
 
 	drainBody(resp)
@@ -283,7 +283,7 @@ func (c *Client) GetSnapshot(ctx context.Context) (*Snapshot, error) {
 
 	default:
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
+		return nil, newAPIError(resp.StatusCode, string(body))
 	}
 }
 

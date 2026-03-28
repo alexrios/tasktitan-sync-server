@@ -64,7 +64,7 @@ func main() {
 	}
 
 	// Demonstrate manual conflict handling with low-level client
-	fmt.Println("\n=== Manual Conflict Handling (Low-Level) ===\n")
+	fmt.Println("\n=== Manual Conflict Handling (Low-Level) ===")
 
 	// Get current state
 	syncManagerA.PullChanges(ctx)

@@ -59,7 +59,7 @@ func RunServe(cfg *config.Config, storageFactory StorageFactory) error {
 		slog.Info("Client allowlist enabled", "count", len(serverConfig.ClientIDAllowlist))
 	}
 
-	httpServer := server.New(serverConfig, coreServer)
+	httpServer := server.New(serverConfig, coreServer, server.WithStorage(storage))
 
 	// Create and start HTTP servers
 	httpServers := make([]*http.Server, len(cfg.Server.ListenAddrs))

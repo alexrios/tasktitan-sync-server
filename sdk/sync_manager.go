@@ -10,12 +10,17 @@ import (
 	"github.com/google/uuid"
 )
 
+// DefaultBatchSize is the default number of versions fetched per batch request.
+const DefaultBatchSize = 100
+
 // SyncManager provides high-level synchronization operations
 type SyncManager struct {
 	client          *Client
 	retryConfig     RetryConfig
+	batchSize       int
 	lastVersionID   uuid.UUID
 	snapshotVersion uuid.UUID
+	stateStore      StateStore
 }
 
 // RetryConfig configures retry behavior
@@ -41,6 +46,7 @@ func NewSyncManager(client *Client) *SyncManager {
 	return &SyncManager{
 		client:        client,
 		retryConfig:   DefaultRetryConfig(),
+		batchSize:     DefaultBatchSize,
 		lastVersionID: NilVersionID,
 	}
 }
@@ -49,6 +55,50 @@ func NewSyncManager(client *Client) *SyncManager {
 func (sm *SyncManager) WithRetryConfig(config RetryConfig) *SyncManager {
 	sm.retryConfig = config
 	return sm
+}
+
+// WithBatchSize sets the number of versions fetched per batch request.
+func (sm *SyncManager) WithBatchSize(size int) *SyncManager {
+	if size > 0 {
+		sm.batchSize = size
+	}
+	return sm
+}
+
+// WithStateStore sets a persistent state store.
+// Call LoadState after setting the store to restore previous sync position.
+func (sm *SyncManager) WithStateStore(store StateStore) *SyncManager {
+	sm.stateStore = store
+	return sm
+}
+
+// LoadState restores sync state from the configured state store.
+// Returns nil if no state store is configured.
+func (sm *SyncManager) LoadState() error {
+	if sm.stateStore == nil {
+		return nil
+	}
+
+	state, err := sm.stateStore.LoadState()
+	if err != nil {
+		return fmt.Errorf("loading sync state: %w", err)
+	}
+
+	sm.lastVersionID = state.LastVersionID
+	sm.snapshotVersion = state.SnapshotVersion
+	return nil
+}
+
+// saveState persists the current sync state if a state store is configured.
+func (sm *SyncManager) saveState() error {
+	if sm.stateStore == nil {
+		return nil
+	}
+
+	return sm.stateStore.SaveState(SyncState{
+		LastVersionID:   sm.lastVersionID,
+		SnapshotVersion: sm.snapshotVersion,
+	})
 }
 
 // SetLastVersion sets the last known version ID
@@ -79,7 +129,7 @@ func (sm *SyncManager) PullChanges(ctx context.Context) (*SyncResult, error) {
 	// Use batch API for efficient retrieval
 	for {
 		versions, err := retryOperation(ctx, sm.retryConfig, func(ctx context.Context) ([]*Version, error) {
-			return sm.client.GetVersionsBatch(ctx, result.LatestVersion, 100)
+			return sm.client.GetVersionsBatch(ctx, result.LatestVersion, sm.batchSize)
 		}, sm.calculateBackoff)
 		if err != nil {
 			return nil, fmt.Errorf("fetching versions: %w", err)
@@ -92,14 +142,18 @@ func (sm *SyncManager) PullChanges(ctx context.Context) (*SyncResult, error) {
 		result.NewVersions = append(result.NewVersions, versions...)
 		result.LatestVersion = versions[len(versions)-1].VersionID
 
-		// If we got less than 100, we've reached the end
-		if len(versions) < 100 {
+		// If we got less than batchSize, we've reached the end
+		if len(versions) < sm.batchSize {
 			break
 		}
 	}
 
 	// Update our last known version
 	sm.lastVersionID = result.LatestVersion
+
+	if err := sm.saveState(); err != nil {
+		return nil, fmt.Errorf("saving sync state: %w", err)
+	}
 
 	return result, nil
 }
@@ -130,6 +184,9 @@ func (sm *SyncManager) PushVersion(ctx context.Context, historySegment []byte) (
 		case AddVersionStatusOK:
 			// Success - update our last known version
 			sm.lastVersionID = result.VersionID
+			if err := sm.saveState(); err != nil {
+				return nil, fmt.Errorf("saving sync state: %w", err)
+			}
 			return result, nil
 
 		case AddVersionStatusExpectedParent:
@@ -175,6 +232,11 @@ func (sm *SyncManager) PushSnapshot(ctx context.Context, snapshotData []byte) er
 	}
 
 	sm.snapshotVersion = sm.lastVersionID
+
+	if err := sm.saveState(); err != nil {
+		return fmt.Errorf("saving sync state: %w", err)
+	}
+
 	return nil
 }
 
@@ -192,6 +254,10 @@ func (sm *SyncManager) PullSnapshot(ctx context.Context) (*Snapshot, error) {
 		// If snapshot is newer than our last version, update it
 		if bytes.Compare(snapshot.VersionID[:], sm.lastVersionID[:]) > 0 {
 			sm.lastVersionID = snapshot.VersionID
+		}
+
+		if err := sm.saveState(); err != nil {
+			return nil, fmt.Errorf("saving sync state: %w", err)
 		}
 	}
 

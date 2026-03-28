@@ -60,9 +60,10 @@ func (s *Server) GetChildVersion(ctx context.Context, clientID ClientID, parentV
 	if len(versions) > 0 {
 		version := versions[0]
 		return &GetVersionResult{
-			Status:         GetVersionSuccess,
-			VersionID:      version.VersionID,
-			HistorySegment: version.HistorySegment,
+			Status:          GetVersionSuccess,
+			VersionID:       version.VersionID,
+			ParentVersionID: parentVersionID,
+			HistorySegment:  version.HistorySegment,
 		}, nil
 	}
 

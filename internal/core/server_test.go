@@ -314,9 +314,7 @@ func TestAddVersionSnapshotUrgency(t *testing.T) {
 	config := DefaultServerConfig()
 
 	// Add versions with a recent snapshot
-	snapshotAt := 5
-	snapshotDaysAgo := 7
-	versions := addVersions(t, storage, clientID, 10, &snapshotAt, &snapshotDaysAgo)
+	versions := addVersions(t, storage, clientID, 10, new(5), new(7))
 
 	server := NewServer(config, storage)
 

@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -92,6 +93,18 @@ func TestGetChildVersion_ServerError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
+
+	if !errors.Is(err, ErrServerError) {
+		t.Errorf("expected ErrServerError, got %v", err)
+	}
+
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatal("expected APIError type")
+	}
+	if apiErr.StatusCode != http.StatusInternalServerError {
+		t.Errorf("expected status 500, got %d", apiErr.StatusCode)
+	}
 }
 
 func TestGetChildVersion_InvalidVersionIDHeader(t *testing.T) {
@@ -181,6 +194,27 @@ func TestGetVersionsBatch_ServerError(t *testing.T) {
 	_, err := client.GetVersionsBatch(t.Context(), uuid.Nil, 100)
 	if err == nil {
 		t.Fatal("expected error, got nil")
+	}
+
+	if !errors.Is(err, ErrServerError) {
+		t.Errorf("expected ErrServerError, got %v", err)
+	}
+}
+
+func TestGetVersionsBatch_NotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, uuid.New())
+	_, err := client.GetVersionsBatch(t.Context(), uuid.Nil, 100)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("expected ErrNotFound, got %v", err)
 	}
 }
 
@@ -277,6 +311,10 @@ func TestAddVersion_ServerError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
+
+	if !errors.Is(err, ErrServerError) {
+		t.Errorf("expected ErrServerError, got %v", err)
+	}
 }
 
 func TestAddSnapshot_Success(t *testing.T) {
@@ -314,6 +352,10 @@ func TestAddSnapshot_ServerError(t *testing.T) {
 	err := client.AddSnapshot(t.Context(), uuid.New(), []byte("data"))
 	if err == nil {
 		t.Fatal("expected error, got nil")
+	}
+
+	if !errors.Is(err, ErrServerError) {
+		t.Errorf("expected ErrServerError, got %v", err)
 	}
 }
 
@@ -377,6 +419,10 @@ func TestGetSnapshot_ServerError(t *testing.T) {
 	_, err := client.GetSnapshot(t.Context())
 	if err == nil {
 		t.Fatal("expected error, got nil")
+	}
+
+	if !errors.Is(err, ErrServerError) {
+		t.Errorf("expected ErrServerError, got %v", err)
 	}
 }
 

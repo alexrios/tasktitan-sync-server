@@ -50,6 +50,11 @@ func (s *Storage) Close() {
 	s.pool.Close()
 }
 
+// Ping checks database connectivity.
+func (s *Storage) Ping(ctx context.Context) error {
+	return s.pool.Ping(ctx)
+}
+
 // Txn creates a new transaction for the given client with default isolation (Serializable)
 func (s *Storage) Txn(ctx context.Context, clientID core.ClientID) (core.StorageTxn, error) {
 	// Default to Serializable for backward compatibility
@@ -270,7 +275,7 @@ func (t *Txn) GetSnapshotData(ctx context.Context, versionID core.VersionID) ([]
 	return snapshotData, nil
 }
 
-const addVersionInsertSQL = `INSERT INTO versions_hot (version_id, client_id, history_segment) VALUES ($1, $2, $3)`
+const addVersionInsertSQL = `INSERT INTO versions (version_id, client_id, history_segment) VALUES ($1, $2, $3)`
 const addVersionUpdateSQL = `UPDATE clients
 		SET
 			latest_version_id = $1,
@@ -280,7 +285,6 @@ const addVersionUpdateSQL = `UPDATE clients
 // AddVersion adds a new version to the chain
 // With UUIDv7, versions are naturally ordered, so parent checking is based on latest version
 func (t *Txn) AddVersion(ctx context.Context, versionID core.VersionID, historySegment core.HistorySegment) error {
-	// Insert the version into versions_hot table for fast writes
 	insertQuery := addVersionInsertSQL
 
 	_, err := t.tx.Exec(ctx, insertQuery,

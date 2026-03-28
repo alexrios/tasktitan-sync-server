@@ -57,17 +57,32 @@ func DefaultConfig() Config {
 type Server struct {
 	config     Config
 	coreServer *core.Server
+	storage    core.Storage
 	router     chi.Router
 }
 
 // New creates a new HTTP server
-func New(config Config, coreServer *core.Server) *Server {
+func New(config Config, coreServer *core.Server, opts ...Option) *Server {
 	s := &Server{
 		config:     config,
 		coreServer: coreServer,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
 	s.router = s.setupRouter()
 	return s
+}
+
+// Option configures the HTTP server.
+type Option func(*Server)
+
+// WithStorage sets the storage backend, enabling the /health endpoint
+// to check database connectivity.
+func WithStorage(storage core.Storage) Option {
+	return func(s *Server) {
+		s.storage = storage
+	}
 }
 
 // setupRouter configures the router with all middleware and routes
@@ -77,14 +92,15 @@ func (s *Server) setupRouter() chi.Router {
 	// Middleware stack
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
-	r.Use(middleware.Logger)
+	r.Use(s.structuredLogger)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(60 * time.Second))
 	r.Use(s.noCacheMiddleware)
 	r.Use(s.securityHeadersMiddleware)
 
-	// Health check endpoint
+	// Health check endpoints
 	r.Get("/", s.handleIndex)
+	r.Get("/health", s.handleHealth)
 
 	// API routes (v1)
 	r.Route("/v1/client", func(r chi.Router) {
@@ -111,6 +127,35 @@ func (s *Server) noCacheMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Expires", "0")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// structuredLogger logs each request with slog
+func (s *Server) structuredLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, statusCode: http.StatusOK}
+		next.ServeHTTP(rec, r)
+
+		slog.Info("request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.statusCode,
+			"latency_ms", time.Since(start).Milliseconds(),
+			"client_id", r.Header.Get(ClientIDHeader),
+			"request_id", middleware.GetReqID(r.Context()),
+		)
+	})
+}
+
+// statusRecorder wraps http.ResponseWriter to capture the status code.
+type statusRecorder struct {
+	http.ResponseWriter
+	statusCode int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.statusCode = code
+	r.ResponseWriter.WriteHeader(code)
 }
 
 // securityHeadersMiddleware adds standard security headers
@@ -153,6 +198,38 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "TaskChampion Sync Server\n")
 }
 
+// handleHealth checks server and storage health
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	status := struct {
+		Status  string `json:"status"`
+		Storage string `json:"storage"`
+	}{
+		Status:  "ok",
+		Storage: "ok",
+	}
+
+	if s.storage == nil {
+		status.Storage = "not configured"
+	} else if checker, ok := s.storage.(core.HealthChecker); ok {
+		if err := checker.Ping(r.Context()); err != nil {
+			status.Status = "degraded"
+			status.Storage = "unreachable"
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			if err := json.NewEncoder(w).Encode(status); err != nil {
+				slog.Error("error encoding health response", "error", err)
+			}
+			return
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(status); err != nil {
+		slog.Error("error encoding health response", "error", err)
+	}
+}
+
 // handleGetChildVersion handles GET /v1/client/get-child-version/{parent_version_id}
 func (s *Server) handleGetChildVersion(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -188,6 +265,7 @@ func (s *Server) handleGetChildVersion(w http.ResponseWriter, r *http.Request) {
 	case core.GetVersionSuccess:
 		w.Header().Set("Content-Type", HistorySegmentContentType)
 		w.Header().Set(VersionIDHeader, result.VersionID.String())
+		w.Header().Set(ParentVersionIDHeader, result.ParentVersionID.String())
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(result.HistorySegment); err != nil {
 			slog.Error("error writing response", "error", err)

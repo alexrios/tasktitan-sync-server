@@ -5,10 +5,12 @@
 .claude
 CLAUDE.md
 AGENTS.md
-TESTS.md
-SYNC_PROTOCOL_COMPLIANCE.md
+docs/TESTS.md
+docs/SYNC_PROTOCOL_COMPLIANCE.md
 docs/
 
+mise.local.toml
+podman.env
 
 # Test binary, built with `go test -c`
 *.test

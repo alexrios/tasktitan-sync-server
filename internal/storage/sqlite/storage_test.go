@@ -196,9 +196,10 @@ func TestSnapshotData(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, snapshotData2, data)
 
-	// Old version should return error
-	_, err = txn.GetSnapshotData(ctx, snap.VersionID)
-	assert.Error(t, err)
+	// Old version should return nil (version no longer matches)
+	data, err = txn.GetSnapshotData(ctx, snap.VersionID)
+	assert.NoError(t, err)
+	assert.Nil(t, data)
 }
 
 // TestTransactionCommit tests that committed changes persist

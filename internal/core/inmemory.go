@@ -68,8 +68,7 @@ func (t *inMemoryTxn) GetClient(ctx context.Context) (*Client, error) {
 		LatestVersionID: client.LatestVersionID,
 	}
 	if client.Snapshot != nil {
-		snapshot := *client.Snapshot
-		result.Snapshot = &snapshot
+		result.Snapshot = new(*client.Snapshot)
 	}
 	return result, nil
 }

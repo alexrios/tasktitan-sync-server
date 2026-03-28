@@ -36,7 +36,7 @@ func main() {
 	syncManager := sdk.NewSyncManager(client)
 	ctx := context.Background()
 
-	fmt.Println("=== Snapshot Management Example ===\n")
+	fmt.Println("=== Snapshot Management Example ===")
 
 	// Step 1: Check if a snapshot exists
 	fmt.Println("Step 1: Checking for existing snapshot...")
@@ -46,7 +46,7 @@ func main() {
 	}
 
 	if snapshot == nil {
-		fmt.Println("✓ No snapshot found (fresh start)\n")
+		fmt.Println("✓ No snapshot found (fresh start)")
 
 		// Initialize with empty data
 		initialData := TaskData{

@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	fmt.Println("=== Error Handling and Retry Example ===\n")
+	fmt.Println("=== Error Handling and Retry Example ===")
 
 	// Example 1: Network errors and automatic retries
 	fmt.Println("Example 1: Handling network errors with retries")
@@ -118,7 +118,7 @@ func main() {
 
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			fmt.Println("  ✓ Operation correctly cancelled on timeout\n")
+			fmt.Println("  ✓ Operation correctly cancelled on timeout")
 		} else {
 			fmt.Printf("  Other error: %v\n\n", err)
 		}

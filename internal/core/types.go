@@ -128,9 +128,10 @@ const (
 
 // GetVersionResult is the result of a GetChildVersion operation
 type GetVersionResult struct {
-	Status         GetVersionStatus
-	VersionID      VersionID      // Only valid when Status == GetVersionSuccess
-	HistorySegment HistorySegment // Only valid when Status == GetVersionSuccess
+	Status          GetVersionStatus
+	VersionID       VersionID      // Only valid when Status == GetVersionSuccess
+	ParentVersionID VersionID      // Only valid when Status == GetVersionSuccess
+	HistorySegment  HistorySegment // Only valid when Status == GetVersionSuccess
 }
 
 // AddVersionStatus represents the status of an AddVersion operation

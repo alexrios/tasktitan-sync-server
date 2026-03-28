@@ -4,32 +4,38 @@
 .gitattributes
 
 # Development files
-*.md
 !README.md
-docs/
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
 
-# Test files and data
-*_test.go
-internal/storage/*/testdata/
-testdata/
+# Binaries
+/bin/
+
+# AI stuff
+.claude
+CLAUDE.md
+AGENTS.md
+
+# Test binary, built with `go test -c`
 *.test
-coverage.*
 
-# Build artifacts
-*.exe
-*.dll
-*.so
-*.dylib
-bin/
-dist/
+# Output of the go coverage tool
+*.out
+coverage.html
 
-# Dependencies (will be downloaded during build)
+# Dependency directories
 vendor/
+
+# Go workspace file
+go.work
+
+# IDE
+.idea/
+.vscode/
+
+# Draft files
+*.md
+docs/TESTS.md
+docs/SYNC_PROTOCOL_COMPLIANCE.md
+docs/
 
 # Docker files
 Dockerfile*
@@ -38,8 +44,6 @@ docker-compose*.yml
 
 # CI/CD
 .github/
-.gitlab-ci.yml
-.travis.yml
 
 # Example configs
 *.example.yaml

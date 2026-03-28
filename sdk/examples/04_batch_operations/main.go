@@ -17,9 +17,9 @@ func main() {
 	client := sdk.NewClient("http://localhost:8080", clientID)
 	ctx := context.Background()
 
-	fmt.Println("=== Batch Operations Example ===\n")
+	fmt.Println("=== Batch Operations Example ===")
 	fmt.Println("This example shows the performance benefit of batch operations")
-	fmt.Println("with the optimized UUIDv7-based version ordering.\n")
+	fmt.Println("with the optimized UUIDv7-based version ordering.")
 
 	// First, create many versions to demonstrate batch retrieval
 	fmt.Println("Step 1: Creating test data (50 versions)...")
@@ -35,10 +35,10 @@ func main() {
 			fmt.Printf("  Created %d versions...\n", i)
 		}
 	}
-	fmt.Println("✓ Test data created\n")
+	fmt.Println("✓ Test data created")
 
 	// Compare sequential vs batch retrieval
-	fmt.Println("Step 2: Comparing retrieval methods\n")
+	fmt.Println("Step 2: Comparing retrieval methods")
 
 	// Method 1: Sequential retrieval (inefficient)
 	fmt.Println("Method 1: Sequential retrieval (one at a time)")
@@ -95,7 +95,7 @@ func main() {
 
 	// Demonstrate pagination with batch API
 	fmt.Println("Step 3: Paginated retrieval for large datasets")
-	fmt.Println("  Fetching all 50 versions in pages of 15...\n")
+	fmt.Println("  Fetching all 50 versions in pages of 15...")
 
 	var allVersions []*sdk.Version
 	afterVersion := sdk.NilVersionID
@@ -131,7 +131,7 @@ func main() {
 
 	// Demonstrate UUIDv7 chronological ordering benefits
 	fmt.Println("\nStep 4: UUIDv7 Chronological Ordering Benefits")
-	fmt.Println("  Versions are naturally ordered by time:\n")
+	fmt.Println("  Versions are naturally ordered by time:")
 
 	// Show first few versions with timestamps
 	for i := 0; i < 5 && i < len(allVersions); i++ {
