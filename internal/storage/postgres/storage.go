@@ -17,19 +17,37 @@ type Storage struct {
 	pool *pgxpool.Pool
 }
 
+// PoolConfig holds connection pool settings for PostgreSQL.
+type PoolConfig struct {
+	MaxConns        int32 // Maximum concurrent connections (default 20)
+	MinConns        int32 // Minimum warm connections (default 2)
+	MaxConnLifetime int   // Connection recycle interval in seconds (default 3600)
+	MaxConnIdleTime int   // Idle connection timeout in seconds (default 1800)
+}
+
 // New creates a new Postgres storage backend
 // The database must already exist and have the schema created
-func New(ctx context.Context, connectionString string) (*Storage, error) {
+func New(ctx context.Context, connectionString string, poolCfg ...PoolConfig) (*Storage, error) {
 	config, err := pgxpool.ParseConfig(connectionString)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse connection string: %w", err)
 	}
 
-	// Configure connection pool
-	config.MaxConns = 20                      // Max concurrent connections
-	config.MinConns = 2                       // Keep warm connections
-	config.MaxConnLifetime = 1 * time.Hour    // Recycle connections
-	config.MaxConnIdleTime = 30 * time.Minute // Close idle connections
+	// Apply pool config (use defaults if not provided)
+	pc := PoolConfig{
+		MaxConns:        20,
+		MinConns:        2,
+		MaxConnLifetime: 3600,
+		MaxConnIdleTime: 1800,
+	}
+	if len(poolCfg) > 0 {
+		pc = poolCfg[0]
+	}
+
+	config.MaxConns = pc.MaxConns
+	config.MinConns = pc.MinConns
+	config.MaxConnLifetime = time.Duration(pc.MaxConnLifetime) * time.Second
+	config.MaxConnIdleTime = time.Duration(pc.MaxConnIdleTime) * time.Second
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

@@ -1,46 +1,51 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"runtime"
-	"runtime/debug"
 
-	"github.com/alexrios/tasktitan-sync-server/cmd/server/cmd"
+	"github.com/alexrios/tasktitan-sync-server/internal/cmd"
+	"github.com/alexrios/tasktitan-sync-server/internal/config"
+	"github.com/alexrios/tasktitan-sync-server/internal/core"
+	"github.com/alexrios/tasktitan-sync-server/internal/storage/sqlite"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
-// Version information (set by build flags)
-const (
-	DevVersion       = "dev"
-	UnknownGitCommit = "unknown"
-	BuildTime        = "unknown"
+var (
+	Version   = "dev"
+	BuildTime = "unknown"
 )
 
 func main() {
-	version := runtime.Version()
-	if version == "" {
-		cmd.Version = DevVersion
-	}
+	app := cmd.NewApp("tasktitan-sync-server",
+		"A sync server for TaskChampion that provides task synchronization\nacross multiple devices using a SQLite backend for storage.",
+		cmd.StorageBackend{
+			Name: "SQLite",
+			SetupFlags: func(serveCmd *cobra.Command) {
+				serveCmd.Flags().String("data-dir", "./data", "Data directory for SQLite database")
+				_ = viper.BindPFlag("storage.data_dir", serveCmd.Flags().Lookup("data-dir"))
+			},
+			Prepare: func(cfg *config.Config) error {
+				if err := os.MkdirAll(cfg.Storage.DataDir, 0755); err != nil {
+					return fmt.Errorf("failed to create data directory: %w", err)
+				}
+				return nil
+			},
+			NewStorage: func(_ context.Context, cfg *config.Config) (core.Storage, func(), error) {
+				s, err := sqlite.New(cfg.Storage.DataDir)
+				if err != nil {
+					return nil, nil, err
+				}
+				return s, func() { s.Close() }, nil
+			},
+		},
+	)
+	app.Version = Version
+	app.BuildTime = BuildTime
 
-	cmd.GitCommit = UnknownGitCommit
-	buildInfo, ok := debug.ReadBuildInfo()
-	if !ok {
-		// Build info not available
-	}
-	if buildInfo != nil {
-		for _, setting := range buildInfo.Settings {
-			switch setting.Key {
-			case "vcs.revision":
-				cmd.GitCommit = setting.Value
-			}
-		}
-	}
-
-	cmd.BuildTime = BuildTime
-
-	// Execute the root command
-	if err := cmd.Execute(); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
+	if err := app.Execute(); err != nil {
 		os.Exit(1)
 	}
 }

@@ -42,6 +42,15 @@ type Config struct {
 
 	// MaxBodySize is the maximum request body size in bytes
 	MaxBodySize int64
+
+	// RequestTimeout is the HTTP handler timeout
+	RequestTimeout time.Duration
+
+	// BatchDefaultLimit is the default number of versions returned per batch request
+	BatchDefaultLimit int
+
+	// BatchMaxLimit is the maximum number of versions returned per batch request
+	BatchMaxLimit int
 }
 
 // DefaultConfig returns the default server configuration
@@ -50,6 +59,9 @@ func DefaultConfig() Config {
 		CreateClients:     true,
 		ClientIDAllowlist: nil,
 		MaxBodySize:       100 * 1024 * 1024, // 100MB
+		RequestTimeout:    60 * time.Second,
+		BatchDefaultLimit: 100,
+		BatchMaxLimit:     1000,
 	}
 }
 
@@ -94,7 +106,7 @@ func (s *Server) setupRouter() chi.Router {
 	r.Use(middleware.RealIP)
 	r.Use(s.structuredLogger)
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(60 * time.Second))
+	r.Use(middleware.Timeout(s.config.RequestTimeout))
 	r.Use(s.noCacheMiddleware)
 	r.Use(s.securityHeadersMiddleware)
 
@@ -292,13 +304,13 @@ func (s *Server) handleGetVersionsBatch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Get limit from query param (default 100, max 1000)
-	limit := 100
+	// Get limit from query param
+	limit := s.config.BatchDefaultLimit
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
 		if parsedLimit, err := strconv.Atoi(limitStr); err == nil {
 			limit = parsedLimit
-			if limit > 1000 {
-				limit = 1000
+			if limit > s.config.BatchMaxLimit {
+				limit = s.config.BatchMaxLimit
 			}
 			if limit < 1 {
 				limit = 1

@@ -51,6 +51,9 @@ func RunServe(cfg *config.Config, storageFactory StorageFactory) error {
 	serverConfig := server.DefaultConfig()
 	serverConfig.CreateClients = cfg.Server.CreateClients
 	serverConfig.MaxBodySize = cfg.Server.MaxBodySize
+	serverConfig.RequestTimeout = time.Duration(cfg.Server.RequestTimeout) * time.Second
+	serverConfig.BatchDefaultLimit = cfg.Server.BatchDefaultLimit
+	serverConfig.BatchMaxLimit = cfg.Server.BatchMaxLimit
 
 	if clientAllowlist, err := cfg.ParseClientIDs(); err != nil {
 		return err
@@ -95,7 +98,7 @@ func RunServe(cfg *config.Config, storageFactory StorageFactory) error {
 	}
 
 	// Graceful shutdown
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout)*time.Second)
 	defer cancel()
 
 	for _, srv := range httpServers {
