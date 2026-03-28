@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build stage
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine3.20 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine3.21 AS builder
 
 WORKDIR /build
 
@@ -30,7 +30,7 @@ RUN CGO_ENABLED=0 \
     ./cmd/server-postgres
 
 # Runtime stage
-FROM alpine:3.20
+FROM alpine:3.21
 
 # Install ca-certificates for HTTPS and timezone data
 RUN apk add --no-cache ca-certificates tzdata
@@ -43,10 +43,6 @@ WORKDIR /app
 
 # Copy binary from builder
 COPY --from=builder /build/tasktitan-sync-server-postgres /app/
-COPY --from=builder --chown=tasktitan:tasktitan /build/entrypoint-postgres.sh /app/
-
-# Make entrypoint executable
-RUN chmod +x /app/entrypoint-postgres.sh
 
 # Switch to non-root user
 USER tasktitan
@@ -55,12 +51,12 @@ USER tasktitan
 EXPOSE 8080
 
 # Environment variables with defaults
-ENV LISTEN=0.0.0.0:8080 \
-    CREATE_CLIENTS=true
+ENV TASKTITAN_SERVER_LISTEN_ADDRS=0.0.0.0:8080 \
+    TASKTITAN_SERVER_CREATE_CLIENTS=true
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/ || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
 
-ENTRYPOINT ["/app/entrypoint-postgres.sh"]
+ENTRYPOINT ["/app/tasktitan-sync-server-postgres"]
 CMD ["serve"]

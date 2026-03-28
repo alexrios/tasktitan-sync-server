@@ -1,5 +1,10 @@
-# TaskTitan Sync Server Configuration Example
+# TaskTitan Sync Server Configuration Example (SQLite)
 # Copy this file to config.yaml and adjust as needed
+#
+# All settings can also be set via environment variables with TASKTITAN_ prefix:
+#   server.listen_addrs    -> TASKTITAN_SERVER_LISTEN_ADDRS
+#   storage.data_dir       -> TASKTITAN_STORAGE_DATA_DIR
+# Priority: CLI flags > env vars > config file > defaults
 
 # Server configuration
 server:
@@ -24,8 +29,21 @@ server:
   write_timeout: 10
   idle_timeout: 120
 
+  # HTTP handler timeout (in seconds)
+  request_timeout: 60
+
+  # Graceful shutdown timeout (in seconds)
+  shutdown_timeout: 10
+
   # Maximum HTTP header size (in bytes)
   max_header_bytes: 1048576  # 1MB
+
+  # Maximum request body size (in bytes)
+  max_body_size: 104857600  # 100MB
+
+  # Batch API limits
+  batch_default_limit: 100  # Default versions per batch request
+  batch_max_limit: 1000     # Maximum versions per batch request
 
 # Storage configuration
 storage:
@@ -42,3 +60,11 @@ snapshot:
 
   # Number of versions between snapshot requests
   versions: 100
+
+# Logging configuration
+logging:
+  # Log format: "text" or "json"
+  format: text
+
+  # Log level: "debug", "info", "warn", "error"
+  level: info

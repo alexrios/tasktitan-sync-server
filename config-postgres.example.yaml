@@ -1,5 +1,10 @@
 # TaskTitan Sync Server Configuration Example (PostgreSQL)
 # Copy this file to config.yaml and adjust as needed
+#
+# All settings can also be set via environment variables with TASKTITAN_ prefix:
+#   storage.database_url   -> TASKTITAN_STORAGE_DATABASE_URL
+#   server.listen_addrs    -> TASKTITAN_SERVER_LISTEN_ADDRS
+# Priority: CLI flags > env vars > config file > defaults
 
 # Server configuration
 server:
@@ -24,19 +29,36 @@ server:
   write_timeout: 10
   idle_timeout: 120
 
+  # HTTP handler timeout (in seconds)
+  request_timeout: 60
+
+  # Graceful shutdown timeout (in seconds)
+  shutdown_timeout: 10
+
   # Maximum HTTP header size (in bytes)
   max_header_bytes: 1048576  # 1MB
 
+  # Maximum request body size (in bytes)
+  max_body_size: 104857600  # 100MB
+
+  # Batch API limits
+  batch_default_limit: 100  # Default versions per batch request
+  batch_max_limit: 1000     # Maximum versions per batch request
+
 # Storage configuration
 storage:
-  # Storage type: "postgres"
+  # Storage type
   type: postgres
 
   # PostgreSQL connection string
   # Format: postgres://username:password@hostname:port/database?options
   database_url: "postgres://tasktitan:password@localhost:5432/tasktitan?sslmode=disable"
 
-  # Alternative environment variable: TASKTITAN_STORAGE_DATABASE_URL
+  # PostgreSQL connection pool settings
+  pg_max_conns: 20         # Maximum concurrent connections
+  pg_min_conns: 2          # Minimum warm connections
+  pg_max_conn_lifetime: 3600   # Connection recycle interval (seconds)
+  pg_max_conn_idle_time: 1800  # Idle connection timeout (seconds)
 
 # Snapshot configuration
 snapshot:
@@ -45,3 +67,11 @@ snapshot:
 
   # Number of versions between snapshot requests
   versions: 100
+
+# Logging configuration
+logging:
+  # Log format: "text" or "json"
+  format: text
+
+  # Log level: "debug", "info", "warn", "error"
+  level: info
